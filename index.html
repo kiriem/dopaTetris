@@ -1,0 +1,2672 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <script>
+        // タッチ端末判定（iPadOSはMacとして振る舞うためmaxTouchPointsも見る）
+        window.IS_TOUCH_DEVICE = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
+        if (window.IS_TOUCH_DEVICE) document.documentElement.classList.add('touch-device');
+    </script>
+    <title>SYNTH TETRIS</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        /* カスタムスタイルとネオンエフェクト */
+        body {
+            font-family: 'Orbitron', 'Noto Sans JP', sans-serif;
+            background-color: #090a0f;
+            background-image: radial-gradient(circle at 50% 0%, #1b2735 0%, #090a0f 80%);
+            color: #ffffff;
+            touch-action: manipulation;
+            user-select: none;
+            overflow-x: hidden;
+        }
+
+        .neon-text {
+            text-shadow: 0 0 5px #fff, 0 0 10px #fff, 0 0 20px #0ff, 0 0 40px #0ff;
+        }
+
+        :root {
+            --theme-hue: 185;
+        }
+
+        .neon-box {
+            box-shadow: 0 0 15px hsla(var(--theme-hue), 100%, 50%, 0.2), inset 0 0 15px hsla(var(--theme-hue), 100%, 50%, 0.1);
+            border: 1px solid hsla(var(--theme-hue), 100%, 50%, 0.35);
+        }
+
+        /* シンセウェーブ背景キャンバス */
+        #bg-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 0;
+            pointer-events: none;
+            background: transparent !important;
+        }
+
+        /* ビネット（周辺減光） */
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 1;
+            background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.6) 100%);
+        }
+
+        /* CRTスキャンライン */
+        body::after {
+            content: '';
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 50;
+            background: repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 0px, rgba(255, 255, 255, 0.03) 1px, transparent 1px, transparent 3px);
+        }
+
+        /* タイトルのグリッチ演出 */
+        .glitch {
+            position: relative;
+        }
+        .glitch::before,
+        .glitch::after {
+            content: attr(data-text);
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            opacity: 0.8;
+        }
+        .glitch::before {
+            color: #ff2a5f;
+            text-shadow: none;
+            animation: glitch-a 3.2s infinite steps(1);
+        }
+        .glitch::after {
+            color: #00f3ff;
+            text-shadow: none;
+            animation: glitch-b 2.7s infinite steps(1);
+        }
+        @keyframes glitch-a {
+            0%, 86%, 100% { transform: translate(0, 0); clip-path: inset(0 0 100% 0); }
+            88% { transform: translate(-3px, 1px); clip-path: inset(10% 0 60% 0); }
+            90% { transform: translate(3px, -1px); clip-path: inset(55% 0 20% 0); }
+            92% { transform: translate(-2px, 0); clip-path: inset(30% 0 45% 0); }
+        }
+        @keyframes glitch-b {
+            0%, 80%, 100% { transform: translate(0, 0); clip-path: inset(0 0 100% 0); }
+            82% { transform: translate(3px, 0); clip-path: inset(65% 0 5% 0); }
+            84% { transform: translate(-3px, 1px); clip-path: inset(5% 0 70% 0); }
+            86% { transform: translate(2px, -1px); clip-path: inset(40% 0 35% 0); }
+        }
+
+        /* 積み上がり危険時の赤い脈動 */
+        @keyframes danger-pulse {
+            0%, 100% { box-shadow: 0 0 15px rgba(255, 42, 95, 0.3), inset 0 0 15px rgba(255, 42, 95, 0.15); border-color: rgba(255, 42, 95, 0.5); }
+            50% { box-shadow: 0 0 35px rgba(255, 42, 95, 0.75), inset 0 0 25px rgba(255, 42, 95, 0.35); border-color: rgba(255, 42, 95, 0.95); }
+        }
+        .danger-mode {
+            animation: danger-pulse 0.7s ease-in-out infinite;
+        }
+
+        #level-name {
+            transition: color 0.6s ease;
+        }
+
+        .game-btn {
+            background: linear-gradient(145deg, #1e293b, #0f172a);
+            border: 1px solid rgba(56, 189, 248, 0.4);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.5), 0 0 10px rgba(56, 189, 248, 0.2);
+            transition: all 0.1s ease;
+        }
+
+        .game-btn:active {
+            transform: scale(0.95);
+            background: #0284c7;
+            box-shadow: 0 0 15px rgba(56, 189, 248, 0.8);
+        }
+
+        /* ドパドパ演出用：フィーバー＆レインボー枠線アニメーション */
+        @keyframes rainbow-border {
+            0% { border-color: #00f3ff; box-shadow: 0 0 25px rgba(0, 243, 255, 0.6), inset 0 0 20px rgba(0, 243, 255, 0.3); }
+            33% { border-color: #d946ef; box-shadow: 0 0 30px rgba(217, 70, 239, 0.7), inset 0 0 20px rgba(217, 70, 239, 0.3); }
+            66% { border-color: #ffea00; box-shadow: 0 0 30px rgba(255, 234, 0, 0.7), inset 0 0 20px rgba(255, 234, 0, 0.3); }
+            100% { border-color: #00f3ff; box-shadow: 0 0 25px rgba(0, 243, 255, 0.6), inset 0 0 20px rgba(0, 243, 255, 0.3); }
+        }
+
+        .fever-mode {
+            animation: rainbow-border 1.5s linear infinite !important;
+        }
+
+        /* タッチ操作 */
+        /* タッチ端末：画面を固定してスクロール・バウンスを無効化 */
+        html.touch-device,
+        html.touch-device body {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            overscroll-behavior: none;
+            touch-action: none;
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        html.touch-device body {
+            min-height: 0;
+            height: 100dvh;
+            padding-top: max(0.5rem, env(safe-area-inset-top));
+        }
+        html.touch-device main { flex: 1 1 auto; min-height: 0; }
+        html.touch-device button { touch-action: manipulation; }
+
+        #board, #touch-controls {
+            touch-action: none;
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+        }
+        #touch-controls {
+            padding-bottom: max(1rem, env(safe-area-inset-bottom));
+        }
+        .touch-device #touch-controls {
+            display: block !important;
+        }
+        .touch-only { display: none; }
+        .touch-device .touch-only { display: block; }
+        .touch-device .keyboard-only { display: none !important; }
+        @media (min-width: 768px) {
+            .touch-device #touch-controls { max-width: 40rem; }
+            .touch-device #touch-controls .ctrl-main { height: 4.5rem; font-size: 1.875rem; }
+            .touch-device #touch-controls .ctrl-sub { height: 3.5rem; font-size: 1rem; }
+        }
+
+        canvas {
+            display: block;
+            background-color: rgba(15, 23, 42, 0.85);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-between p-2 sm:p-4">
+
+    <!-- シンセウェーブ背景 -->
+    <canvas id="bg-canvas"></canvas>
+
+    <!-- ヘッダー -->
+    <header class="relative z-10 w-full max-w-2xl flex justify-between items-center py-2 px-4">
+        <div class="flex items-center gap-2">
+            <h1 class="glitch sm:whitespace-nowrap text-xl sm:text-3xl font-black tracking-wider text-cyan-400 neon-text" data-text="SYNTH TETRIS">SYNTH TETRIS</h1>
+            <span id="current-inst-badge" class="whitespace-nowrap text-[10px] sm:text-xs px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-bold tracking-wider">PIANO</span>
+        </div>
+        <div class="flex gap-2">
+            <button id="bgm-btn" class="game-btn px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-purple-300 flex items-center gap-1">
+                <span id="bgm-icon">🎵</span> <span class="hidden sm:inline">BEAT</span>
+            </button>
+            <button id="sound-btn" class="game-btn px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-cyan-300 flex items-center gap-1">
+                <span id="sound-icon">🔊</span> <span class="hidden sm:inline">SOUND</span>
+            </button>
+            <button id="pause-btn" class="game-btn px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-amber-300">
+                PAUSE
+            </button>
+        </div>
+    </header>
+
+    <!-- メインゲームエリア -->
+    <main class="relative z-10 flex flex-col md:flex-row items-center justify-center gap-4 sm:gap-6 my-auto w-full max-w-3xl">
+        
+        <!-- 左側パネル（HOLD & ステータス - PC表示時） -->
+        <div class="hidden md:flex flex-col gap-4 w-36">
+            <div class="neon-box rounded-xl p-3 bg-slate-900/60 flex flex-col items-center">
+                <span class="text-xs text-slate-400 font-bold tracking-widest mb-2">HOLD</span>
+                <canvas id="hold-canvas" width="100" height="80" class="rounded-lg"></canvas>
+            </div>
+            <div class="neon-box rounded-xl p-4 bg-slate-900/60 flex flex-col gap-3">
+                <div>
+                    <div class="text-xs text-slate-400 font-bold">SCORE</div>
+                    <div id="score-pc" class="text-xl font-bold text-cyan-300">0</div>
+                </div>
+                <div>
+                    <div class="text-xs text-slate-400 font-bold">LEVEL</div>
+                    <div id="level-pc" class="text-xl font-bold text-purple-400">1</div>
+                    <div id="level-name" class="text-[10px] font-bold tracking-wider" style="color: hsl(185, 100%, 65%)">CYAN DREAM</div>
+                </div>
+                <div>
+                    <div class="text-xs text-slate-400 font-bold">LINES</div>
+                    <div id="lines-pc" class="text-xl font-bold text-emerald-400">0</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- モバイル用上部ステータスバー -->
+        <div class="flex md:hidden justify-between items-center w-full max-w-[320px] gap-2">
+            <div class="neon-box rounded-lg p-1.5 bg-slate-900/60 flex flex-col items-center">
+                <span class="text-[10px] text-slate-400 font-bold">HOLD</span>
+                <canvas id="hold-canvas-mobile" width="60" height="48" class="rounded"></canvas>
+            </div>
+            <div class="neon-box rounded-lg px-3 py-1.5 bg-slate-900/60 flex-1 flex justify-around items-center">
+                <div class="text-center">
+                    <div class="text-[10px] text-slate-400">SCORE</div>
+                    <div id="score-mobile" class="text-sm font-bold text-cyan-300">0</div>
+                </div>
+                <div class="text-center">
+                    <div class="text-[10px] text-slate-400">LVL</div>
+                    <div id="level-mobile" class="text-sm font-bold text-purple-400">1</div>
+                </div>
+                <div class="text-center">
+                    <div class="text-[10px] text-slate-400">LINE</div>
+                    <div id="lines-mobile" class="text-sm font-bold text-emerald-400">0</div>
+                </div>
+            </div>
+            <div class="neon-box rounded-lg p-1.5 bg-slate-900/60 flex flex-col items-center">
+                <span class="text-[10px] text-slate-400 font-bold">NEXT</span>
+                <canvas id="next-canvas-mobile" width="60" height="48" class="rounded"></canvas>
+            </div>
+        </div>
+
+        <!-- 中央：メインボード -->
+        <div id="board-container" class="relative neon-box rounded-xl p-1.5 bg-slate-900/80 shadow-2xl transition-transform duration-75">
+            <canvas id="board" class="rounded-lg"></canvas>
+            
+            <!-- オーバーレイ（スタート・ポーズ・ゲームオーバー） -->
+            <div id="overlay" class="absolute inset-0 bg-slate-950/85 backdrop-blur-sm rounded-xl flex flex-col items-center justify-center p-6 text-center z-10">
+                <h2 id="overlay-title" class="text-2xl sm:text-3xl font-black text-cyan-400 mb-2 neon-text">SYNTH TETRIS</h2>
+                <p id="overlay-subtitle" class="text-xs sm:text-sm text-slate-300 mb-6 leading-relaxed">場所とブロックの色で音が変わる音楽パズル<br>並べて消してメロディを奏でよう！<span class="touch-only mt-2 text-[11px] text-cyan-300/80">画面タップで回転・ドラッグで移動・フリックでドロップ／ホールド</span></p>
+                <div id="final-score-box" class="hidden mb-6">
+                    <div class="text-xs text-slate-400">FINAL SCORE</div>
+                    <div id="final-score" class="text-3xl font-bold text-amber-400">0</div>
+                </div>
+                <button id="start-btn" class="px-8 py-3 rounded-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold tracking-wider shadow-lg shadow-cyan-500/30 transform transition hover:scale-105 active:scale-95">
+                    START GAME
+                </button>
+            </div>
+        </div>
+
+        <!-- 右側パネル（NEXT & 操作説明 - PC表示時） -->
+        <div class="hidden md:flex flex-col gap-4 w-36">
+            <div class="neon-box rounded-xl p-3 bg-slate-900/60 flex flex-col items-center">
+                <span class="text-xs text-slate-400 font-bold tracking-widest mb-2">NEXT</span>
+                <canvas id="next-canvas" width="100" height="80" class="rounded-lg"></canvas>
+            </div>
+            <div class="touch-only neon-box rounded-xl p-3 bg-slate-900/60 text-[11px] text-slate-300 space-y-1.5">
+                <div class="font-bold text-cyan-400 border-b border-slate-700 pb-1">TOUCH</div>
+                <div class="flex justify-between"><span>タップ</span><span class="text-slate-400">右回転</span></div>
+                <div class="flex justify-between"><span>2本指タップ</span><span class="text-slate-400">左回転</span></div>
+                <div class="flex justify-between"><span>左右ドラッグ</span><span class="text-slate-400">移動</span></div>
+                <div class="flex justify-between"><span>下ドラッグ</span><span class="text-slate-400">ソフトドロップ</span></div>
+                <div class="flex justify-between"><span>下フリック</span><span class="text-slate-400">ハードドロップ</span></div>
+                <div class="flex justify-between"><span>上フリック</span><span class="text-slate-400">ホールド</span></div>
+            </div>
+            <div class="keyboard-only neon-box rounded-xl p-3 bg-slate-900/60 text-[11px] text-slate-300 space-y-1.5">
+                <div class="font-bold text-cyan-400 border-b border-slate-700 pb-1">CONTROLS</div>
+                <div class="flex justify-between"><span>← →</span><span class="text-slate-400">移動</span></div>
+                <div class="flex justify-between"><span>↑ / X</span><span class="text-slate-400">右回転</span></div>
+                <div class="flex justify-between"><span>Z</span><span class="text-slate-400">左回転</span></div>
+                <div class="flex justify-between"><span>↓</span><span class="text-slate-400">ソフトドロップ</span></div>
+                <div class="flex justify-between"><span>Space</span><span class="text-slate-400">ハードドロップ</span></div>
+                <div class="flex justify-between"><span>C / Shift</span><span class="text-slate-400">ホールド</span></div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- モバイル・タッチ用コントローラー（タッチ端末ではiPad等の広い画面でも表示） -->
+    <footer id="touch-controls" class="relative z-10 w-full max-w-md pt-2 md:hidden">
+        <div class="grid grid-cols-4 gap-2 px-2">
+            <button id="btn-left" class="ctrl-main game-btn h-14 rounded-xl flex items-center justify-center text-2xl text-cyan-300" aria-label="左へ移動">◀</button>
+            <button id="btn-down" class="ctrl-main game-btn h-14 rounded-xl flex items-center justify-center text-2xl text-cyan-300" aria-label="下へ移動">▼</button>
+            <button id="btn-right" class="ctrl-main game-btn h-14 rounded-xl flex items-center justify-center text-2xl text-cyan-300" aria-label="右へ移動">▶</button>
+            <button id="btn-rotate" class="ctrl-main game-btn h-14 rounded-xl flex items-center justify-center text-2xl text-purple-300" aria-label="右回転">↻</button>
+        </div>
+        <div class="grid grid-cols-3 gap-2 px-2 mt-2">
+            <button id="btn-hold" class="ctrl-sub game-btn h-11 rounded-xl flex items-center justify-center text-sm font-bold text-amber-300 tracking-wider">HOLD</button>
+            <button id="btn-rotate-left" class="ctrl-sub game-btn h-11 rounded-xl flex items-center justify-center text-xl text-purple-300" aria-label="左回転">↺</button>
+            <button id="btn-drop" class="ctrl-sub game-btn h-11 rounded-xl flex items-center justify-center text-sm font-bold text-rose-400 tracking-wider">DROP ⤓</button>
+        </div>
+    </footer>
+
+    <script>
+        /**
+         * サウンド＆シンセサイザー管理クラス (Tone.jsを使用)
+         * ブロックの種類（色）ごとの音色と、X座標による音階マッピングを制御
+         */
+        class SoundManager {
+            constructor() {
+                this.enabled = true;
+                this.bgmEnabled = true;
+                this.initialized = false;
+                this.instruments = {};
+                this.bassSynth = null;
+                this.beatLoop = null;
+                this.beatStep = 0;
+                this.musicLevel = 1;
+                this.fever = false;
+                this.analyser = null;
+                this._last = {}; // モノフォニック楽器ごとの最終発音時刻（同時刻発音エラー防止）
+
+                // 10列（X: 0〜9）に対応する心地よいCメジャーペンタトニックスケール（2オクターブ）
+                this.scaleNotes = [
+                    "C3", "D3", "E3", "G3", "A3",
+                    "C4", "D4", "E4", "G4", "A4"
+                ];
+
+                // BGMのコード進行（C → Am → F → G）
+                this.progression = [
+                    { root: "C2", pad: ["C3", "E3", "G3", "D4"], arp: ["C4", "E4", "G4", "D5"] },
+                    { root: "A1", pad: ["A2", "C3", "E3", "G3"], arp: ["A3", "C4", "E4", "G4"] },
+                    { root: "F1", pad: ["F2", "A2", "C3", "E3"], arp: ["F3", "A3", "C4", "E4"] },
+                    { root: "G1", pad: ["G2", "B2", "D3", "A3"], arp: ["G3", "B3", "D4", "A4"] }
+                ];
+            }
+
+            // 同じモノフォニック楽器に同時刻で発音すると例外になるため、わずかにずらす
+            _t(key, time) {
+                const t = Math.max(time, (this._last[key] || 0) + 0.01);
+                this._last[key] = t;
+                return t;
+            }
+
+            init() {
+                if (this.initialized) return;
+                try {
+                    Tone.start();
+                    Tone.Transport.bpm.value = 108;
+
+                    // スペクトラム解析（ビジュアライザー用）
+                    this.analyser = new Tone.Analyser('fft', 64);
+                    this.analyser.smoothing = 0.75;
+
+                    // 耳に優しいウォームなローパスフィルター（フィーバー時に開く）＆空間リバーブ
+                    const filter = new Tone.Filter({
+                        frequency: 1400,
+                        type: "lowpass",
+                        rolloff: -24
+                    }).toDestination();
+                    filter.connect(this.analyser);
+                    this.masterFilter = filter;
+
+                    const reverb = new Tone.Reverb({
+                        decay: 1.8,
+                        wet: 0.32
+                    }).connect(filter);
+
+                    // テトリミノの種類（色）ごとに異なる7種類のまるみのある楽器音色を作成
+                    this.instruments = {
+                        // I (シアン): 澄んだクリスタル・ベル
+                        I: new Tone.PolySynth(Tone.Synth, {
+                            oscillator: { type: "sine" },
+                            envelope: { attack: 0.01, decay: 0.35, sustain: 0.05, release: 0.6 }
+                        }).connect(reverb),
+                        // J (ブルー): 温かいローズ・エレピ風
+                        J: new Tone.PolySynth(Tone.Synth, {
+                            oscillator: { type: "triangle" },
+                            envelope: { attack: 0.02, decay: 0.25, sustain: 0.15, release: 0.45 }
+                        }).connect(reverb),
+                        // L (オレンジ): 軽やかなマリンバ風
+                        L: new Tone.PolySynth(Tone.Synth, {
+                            oscillator: { type: "sine" },
+                            envelope: { attack: 0.008, decay: 0.14, sustain: 0.01, release: 0.2 }
+                        }).connect(reverb),
+                        // O (イエロー): 優しいオルゴール・チャイム
+                        O: new Tone.PolySynth(Tone.FMSynth, {
+                            harmonicity: 2,
+                            modulationIndex: 1.5,
+                            oscillator: { type: "sine" },
+                            envelope: { attack: 0.01, decay: 0.3, sustain: 0.05, release: 0.5 }
+                        }).connect(reverb),
+                        // S (グリーン): 柔らかいフルート・パッド風
+                        S: new Tone.PolySynth(Tone.Synth, {
+                            oscillator: { type: "sine" },
+                            envelope: { attack: 0.05, decay: 0.25, sustain: 0.2, release: 0.5 }
+                        }).connect(reverb),
+                        // T (パープル): 幻想的なハープ・プラック
+                        T: new Tone.PolySynth(Tone.AMSynth, {
+                            harmonicity: 1.5,
+                            oscillator: { type: "triangle" },
+                            envelope: { attack: 0.01, decay: 0.28, sustain: 0.05, release: 0.45 }
+                        }).connect(reverb),
+                        // Z (レッド): 深みのあるウォーム・ベースシンセ
+                        Z: new Tone.PolySynth(Tone.Synth, {
+                            oscillator: { type: "triangle" },
+                            envelope: { attack: 0.015, decay: 0.22, sustain: 0.1, release: 0.35 }
+                        }).connect(reverb)
+                    };
+
+                    Object.values(this.instruments).forEach(inst => {
+                        inst.volume.value = -12;
+                    });
+
+                    // キック（着地・ビート用の柔らかいサブベース）
+                    this.bassSynth = new Tone.MembraneSynth({
+                        pitchDecay: 0.06,
+                        octaves: 3,
+                        oscillator: { type: "sine" },
+                        envelope: { attack: 0.01, decay: 0.25, sustain: 0.01, release: 0.35 }
+                    }).connect(filter);
+                    this.bassSynth.volume.value = -11;
+
+                    // ハイハット
+                    this.hatSynth = new Tone.NoiseSynth({
+                        noise: { type: "pink" },
+                        envelope: { attack: 0.005, decay: 0.04, sustain: 0 }
+                    }).connect(reverb);
+                    this.hatSynth.volume.value = -26;
+
+                    // スネア／クラップ（Lv2〜）
+                    const snareFilter = new Tone.Filter(1800, "highpass").connect(reverb);
+                    this.snareSynth = new Tone.NoiseSynth({
+                        noise: { type: "white" },
+                        envelope: { attack: 0.002, decay: 0.16, sustain: 0 }
+                    }).connect(snareFilter);
+                    this.snareSynth.volume.value = -22;
+
+                    // クラッシュシンバル（テトリス・レベルアップ時）
+                    const crashFilter = new Tone.Filter(3200, "highpass").connect(reverb);
+                    this.crashSynth = new Tone.NoiseSynth({
+                        noise: { type: "white" },
+                        envelope: { attack: 0.004, decay: 1.4, sustain: 0 }
+                    }).connect(crashFilter);
+                    this.crashSynth.volume.value = -24;
+
+                    // シンセベースライン（Lv3〜）
+                    this.bassLine = new Tone.MonoSynth({
+                        oscillator: { type: "sawtooth" },
+                        filter: { Q: 2, type: "lowpass", rolloff: -24 },
+                        envelope: { attack: 0.005, decay: 0.2, sustain: 0.3, release: 0.2 },
+                        filterEnvelope: { attack: 0.005, decay: 0.18, sustain: 0.2, release: 0.2, baseFrequency: 120, octaves: 2.6 }
+                    }).connect(filter);
+                    this.bassLine.volume.value = -17;
+
+                    // 背景パッド（常時うっすら）
+                    this.pad = new Tone.PolySynth(Tone.Synth, {
+                        oscillator: { type: "fatsawtooth", count: 3, spread: 30 },
+                        envelope: { attack: 0.6, decay: 0.5, sustain: 0.6, release: 1.5 }
+                    }).connect(reverb);
+                    this.pad.volume.value = -32;
+
+                    // アルペジエーター（Lv5〜）
+                    this.arpSynth = new Tone.Synth({
+                        oscillator: { type: "square" },
+                        envelope: { attack: 0.005, decay: 0.1, sustain: 0, release: 0.1 }
+                    }).connect(reverb);
+                    this.arpSynth.volume.value = -29;
+
+                    // 16分音符で回るシーケンサー。レベルが上がるほど楽器が重なって曲が盛り上がる
+                    this.beatLoop = new Tone.Loop((time) => {
+                        if (!this.enabled || !this.bgmEnabled || !isPlaying || isPaused) return;
+                        try {
+                            const step = this.beatStep % 16;
+                            const bar = Math.floor(this.beatStep / 16);
+                            const chord = this.progression[bar % this.progression.length];
+                            const lv = this.musicLevel;
+
+                            // キック（4つ打ち）＋ビジュアル連携
+                            if (step % 4 === 0) {
+                                this.bassSynth.triggerAttackRelease("C1", "8n", this._t('kick', time), 0.45);
+                                Tone.Draw.schedule(() => {
+                                    beatPulseAlpha = 0.28;
+                                    bgBeat = 1;
+                                }, time);
+                            }
+                            // スネア（2・4拍）
+                            if (lv >= 2 && (step === 4 || step === 12)) {
+                                this.snareSynth.triggerAttackRelease("16n", this._t('snare', time), 0.5);
+                            }
+                            // ハイハット（裏拍 → Lv4から16分刻み）
+                            if (step % 4 === 2) {
+                                this.hatSynth.triggerAttackRelease("32n", this._t('hat', time), 0.3);
+                            } else if (lv >= 4 && step % 2 === 1) {
+                                this.hatSynth.triggerAttackRelease("32n", this._t('hat', time), 0.12);
+                            }
+                            // パッド（小節頭でコードチェンジ）
+                            if (step === 0) {
+                                this.pad.triggerAttackRelease(chord.pad, "1m", time, 0.5);
+                            }
+                            // ベースライン（オクターブ跳躍のシンセベース）
+                            if (lv >= 3 && [0, 3, 6, 8, 11, 14].includes(step)) {
+                                const bassNote = (step === 6 || step === 14)
+                                    ? Tone.Frequency(chord.root).transpose(12).toNote()
+                                    : chord.root;
+                                this.bassLine.triggerAttackRelease(bassNote, "16n", this._t('bassline', time), 0.7);
+                            }
+                            // アルペジオ
+                            if (lv >= 5) {
+                                const arpNote = chord.arp[(step * 3) % chord.arp.length];
+                                this.arpSynth.triggerAttackRelease(arpNote, "32n", this._t('arp', time), 0.4);
+                            }
+                            this.beatStep++;
+                        } catch (e) {}
+                    }, "16n").start(0);
+
+                    Tone.Transport.start();
+                    this.initialized = true;
+                    Tone.Destination.mute = !this.enabled;
+                } catch (e) {
+                    console.warn("Audio initialization failed:", e);
+                }
+            }
+
+            // レベルに応じてBPMアップ＆楽器レイヤー追加
+            setLevel(level) {
+                this.musicLevel = level;
+                if (!this.initialized) return;
+                const bpm = Math.min(150, 108 + (level - 1) * 5);
+                Tone.Transport.bpm.rampTo(bpm, 1.5);
+            }
+
+            // フィーバー（コンボ中）はフィルターを開いて音を明るく派手に
+            setFever(on) {
+                if (!this.initialized || this.fever === on) return;
+                this.fever = on;
+                this.masterFilter.frequency.rampTo(on ? 3800 : 1400, 0.4);
+            }
+
+            resetMusic() {
+                this.beatStep = 0;
+                this.setLevel(1);
+                this.setFever(false);
+            }
+
+            getSpectrum() {
+                if (!this.analyser || !this.enabled) return null;
+                try {
+                    return this.analyser.getValue();
+                } catch (e) {
+                    return null;
+                }
+            }
+
+            // 座標とブロック種類に応じた音階を取得
+            getNoteForPosition(x, octaveOffset = 0) {
+                const clampedX = Math.max(0, Math.min(COLS - 1, Math.round(x)));
+                const baseNote = this.scaleNotes[clampedX];
+                return octaveOffset !== 0 ? Tone.Frequency(baseNote).transpose(octaveOffset * 12).toNote() : baseNote;
+            }
+
+            // ピースの操作・着地音（位置と色で音が変わる！）
+            playPieceNote(type, x, action = 'move', octaveOffset = 0) {
+                if (!this.enabled || !this.initialized) return;
+                const inst = this.instruments[type] || this.instruments.I;
+                const now = Tone.now();
+                const note = this.getNoteForPosition(x, octaveOffset);
+
+                try {
+                    switch (action) {
+                        case 'move':
+                            inst.triggerAttackRelease(note, "32n", now, 0.35);
+                            break;
+                        case 'rotate': {
+                            // 回転時は5度上のハーモニーを軽く鳴らす
+                            const chord = [note, Tone.Frequency(note).transpose(7).toNote()];
+                            inst.triggerAttackRelease(chord, "16n", now, 0.45);
+                            break;
+                        }
+                        case 'drop': {
+                            // ソフト着地時は1オクターブ下の温かい音
+                            const lowNote = this.getNoteForPosition(x, -1);
+                            inst.triggerAttackRelease([lowNote, note], "8n", now, 0.55);
+                            break;
+                        }
+                        case 'harddrop': {
+                            // ハードドロップ時は重低音＋和音コード！
+                            const chord = [
+                                this.getNoteForPosition(x, -1),
+                                note,
+                                Tone.Frequency(note).transpose(7).toNote()
+                            ];
+                            this.bassSynth.triggerAttackRelease("C2", "8n", this._t('kick', now), 0.7);
+                            inst.triggerAttackRelease(chord, "8n", now, 0.65);
+                            break;
+                        }
+                        case 'hold':
+                            inst.triggerAttackRelease(Tone.Frequency(note).transpose(12).toNote(), "16n", now, 0.45);
+                            break;
+                    }
+                } catch (e) {}
+            }
+
+            // ライン消去時：並んでいたブロックの色（音色）とX位置（音階）を左から順番に演奏するシーケンサー演出！
+            playLineSequence(rowCellsList, combo = 0) {
+                if (!this.enabled || !this.initialized) return;
+                const now = Tone.now();
+                const isTetris = rowCellsList.length === 4;
+                const pitchShift = Math.min(combo, 7);
+
+                try {
+                    this.bassSynth.triggerAttackRelease(isTetris ? "C2" : "G1", "4n", this._t('kick', now), 0.75);
+                    if (isTetris) {
+                        this.crashSynth.triggerAttackRelease("2n", this._t('crash', now), 0.7);
+                    }
+
+                    // 消えたラインの各列（0〜9）にあるブロックの楽器でアルペジオを奏でる
+                    for (let x = 0; x < COLS; x++) {
+                        const delay = x * 0.042; // 左から右へ光が走るように順次発音
+                        const baseNote = Tone.Frequency(this.scaleNotes[x]).transpose(pitchShift + (isTetris ? 12 : 0));
+
+                        rowCellsList.forEach((row, rowIdx) => {
+                            const cell = row[x];
+                            if (cell && cell.type) {
+                                const inst = this.instruments[cell.type] || this.instruments.I;
+                                // 複数ライン同時消去なら上の行ほどオクターブや和音を重ねて豪華に！
+                                const noteToPlay = rowIdx > 0 ? baseNote.transpose(rowIdx * 7) : baseNote;
+                                inst.triggerAttackRelease(noteToPlay.toNote(), "8n", now + delay, 0.65);
+                            }
+                        });
+                    }
+                } catch (e) {}
+            }
+
+            // レベルアップ・ファンファーレ
+            playLevelUp() {
+                if (!this.enabled || !this.initialized) return;
+                const now = Tone.now();
+                try {
+                    ["C5", "E5", "G5", "C6"].forEach((n, i) => {
+                        this.instruments.I.triggerAttackRelease(n, "8n", now + i * 0.07, 0.6);
+                    });
+                    this.crashSynth.triggerAttackRelease("2n", this._t('crash', now), 0.5);
+                } catch (e) {}
+            }
+
+            playGameOver() {
+                if (!this.initialized) return;
+                // フィルターを閉じて「電源が落ちる」ような余韻に
+                this.fever = null;
+                try {
+                    this.masterFilter.frequency.rampTo(450, 1.2);
+                } catch (e) {}
+                if (!this.enabled) return;
+                const now = Tone.now();
+                try {
+                    this.instruments.J.triggerAttackRelease(["E4", "D4", "C4", "A3"], "4n", now, 0.5);
+                } catch (e) {}
+            }
+
+            toggle() {
+                this.enabled = !this.enabled;
+                if (this.initialized) Tone.Destination.mute = !this.enabled;
+                return this.enabled;
+            }
+
+            toggleBgm() {
+                this.bgmEnabled = !this.bgmEnabled;
+                return this.bgmEnabled;
+            }
+        }
+
+        const sound = new SoundManager();
+
+        /**
+         * テトリス定数・設定
+         */
+        const COLS = 10;
+        const ROWS = 20;
+        
+        // テトリミノの形状・ネオンカラー・割り当て楽器名定義
+        const SHAPES = {
+            I: {
+                name: 'BELL',
+                matrix: [
+                    [0, 0, 0, 0],
+                    [1, 1, 1, 1],
+                    [0, 0, 0, 0],
+                    [0, 0, 0, 0]
+                ],
+                color: '#00f3ff', // シアン
+                shadow: 'rgba(0, 243, 255, 0.5)'
+            },
+            J: {
+                name: 'PIANO',
+                matrix: [
+                    [1, 0, 0],
+                    [1, 1, 1],
+                    [0, 0, 0]
+                ],
+                color: '#3b82f6', // ブルー
+                shadow: 'rgba(59, 130, 246, 0.5)'
+            },
+            L: {
+                name: 'MARIMBA',
+                matrix: [
+                    [0, 0, 1],
+                    [1, 1, 1],
+                    [0, 0, 0]
+                ],
+                color: '#ff9e00', // オレンジ
+                shadow: 'rgba(255, 158, 0, 0.5)'
+            },
+            O: {
+                name: 'CHIME',
+                matrix: [
+                    [1, 1],
+                    [1, 1]
+                ],
+                color: '#ffea00', // イエロー
+                shadow: 'rgba(255, 234, 0, 0.5)'
+            },
+            S: {
+                name: 'FLUTE',
+                matrix: [
+                    [0, 1, 1],
+                    [1, 1, 0],
+                    [0, 0, 0]
+                ],
+                color: '#00ff66', // グリーン
+                shadow: 'rgba(0, 255, 102, 0.5)'
+            },
+            T: {
+                name: 'HARP',
+                matrix: [
+                    [0, 1, 0],
+                    [1, 1, 1],
+                    [0, 0, 0]
+                ],
+                color: '#d946ef', // パープル
+                shadow: 'rgba(217, 70, 239, 0.5)'
+            },
+            Z: {
+                name: 'SYNTH',
+                matrix: [
+                    [1, 1, 0],
+                    [0, 1, 1],
+                    [0, 0, 0]
+                ],
+                color: '#ff2a5f', // レッド
+                shadow: 'rgba(255, 42, 95, 0.5)'
+            }
+        };
+
+        const SHAPE_KEYS = Object.keys(SHAPES);
+
+        /**
+         * DOM要素の取得
+         */
+        const canvas = document.getElementById('board');
+        const ctx = canvas.getContext('2d');
+        
+        const nextCanvasPC = document.getElementById('next-canvas');
+        const nextCtxPC = nextCanvasPC.getContext('2d');
+        const holdCanvasPC = document.getElementById('hold-canvas');
+        const holdCtxPC = holdCanvasPC.getContext('2d');
+
+        const nextCanvasMob = document.getElementById('next-canvas-mobile');
+        const nextCtxMob = nextCanvasMob.getContext('2d');
+        const holdCanvasMob = document.getElementById('hold-canvas-mobile');
+        const holdCtxMob = holdCanvasMob.getContext('2d');
+
+        const overlay = document.getElementById('overlay');
+        const boardContainer = document.getElementById('board-container');
+        const overlayTitle = document.getElementById('overlay-title');
+        const overlaySubtitle = document.getElementById('overlay-subtitle');
+        const finalScoreBox = document.getElementById('final-score-box');
+        const finalScoreEl = document.getElementById('final-score');
+        const startBtn = document.getElementById('start-btn');
+        const pauseBtn = document.getElementById('pause-btn');
+        const soundBtn = document.getElementById('sound-btn');
+        const soundIcon = document.getElementById('sound-icon');
+        const bgmBtn = document.getElementById('bgm-btn');
+        const bgmIcon = document.getElementById('bgm-icon');
+        const currentInstBadge = document.getElementById('current-inst-badge');
+
+        /**
+         * ゲーム状態変数
+         */
+        let board = [];
+        let blockSize = 30;
+        let currentPiece = null;
+        let nextPieceType = null;
+        let holdPieceType = null;
+        let canHold = true;
+        let bag = [];
+
+        let score = 0;
+        let lines = 0;
+        let level = 1;
+
+        let dropCounter = 0;
+        let dropInterval = 1000;
+        let lastTime = 0;
+        let animationId = null;
+
+        // 着地後の遊び時間（ロックダウン）設定
+        let lockTimer = 0;
+        let lockMoveCount = 0;
+        const LOCK_DELAY = 500;     // 接地してから固定されるまでの猶予時間(ms)
+        const MAX_LOCK_MOVES = 15;  // 無限に粘るのを防ぐための移動・回転リセット上限
+
+        // スムーズ描画＆高速キー入力（DAS / ARR）用の状態変数
+        let visualOffsetY = 0; // 落下アニメーションの滑らかな補間用オフセット
+        const keyState = {
+            left: false,
+            right: false,
+            down: false
+        };
+        const DAS_DELAY = 135; // 長押し開始から連続移動が始まるまでの時間(ms)
+        const ARR_RATE = 32;   // 連続移動の超高速間隔(ms)
+        const SDF_RATE = 35;   // ソフトドロップの連続間隔(ms)
+        let dasTimer = 0;
+        let arrTimer = 0;
+        let softDropTimer = 0;
+        let activeHorizontalDir = 0;
+
+        let isGameOver = false;
+        let isPaused = false;
+        let isPlaying = false;
+        let comboCount = -1; // 連続消去コンボ（REN）
+
+        // 視覚エフェクト用配列
+        let particles = [];
+        let lineFlashes = [];
+        let floatingTexts = [];
+        let dropTrails = [];
+        let shockwaves = [];
+        let noteRipples = []; // 音符の波紋エフェクト
+        let beatPulseAlpha = 0; // リズムビートに合わせた背景グリッド発光
+        let screenShake = { intensity: 0, duration: 0 };
+        let hitStopFrames = 0; // ヒットストップ（気持ちいい一瞬のタメ）
+        let lockFlashes = [];  // ピース固定時の白フラッシュ
+        let screenFlash = 0;   // レベルアップ時の全画面フラッシュ
+        let gameOverAnimId = null;
+
+        /**
+         * レベルごとのカラーテーマ（背景・枠線・グリッドの色相が変化）
+         */
+        const THEMES = [
+            { name: 'CYAN DREAM', hue: 185 },
+            { name: 'NEON MAGENTA', hue: 300 },
+            { name: 'SUNSET DRIVE', hue: 25 },
+            { name: 'ACID GREEN', hue: 110 },
+            { name: 'ULTRAVIOLET', hue: 260 },
+            { name: 'CRIMSON RUSH', hue: 350 },
+            { name: 'GOLDEN HOUR', hue: 48 }
+        ];
+        let themeHue = THEMES[0].hue;
+        let targetThemeHue = THEMES[0].hue;
+        let lastCssHue = null;
+
+        function setThemeForLevel(lv) {
+            const theme = THEMES[(lv - 1) % THEMES.length];
+            targetThemeHue = theme.hue;
+            const nameEl = document.getElementById('level-name');
+            if (nameEl) {
+                nameEl.textContent = theme.name;
+                nameEl.style.color = `hsl(${theme.hue}, 100%, 65%)`;
+            }
+        }
+
+        /**
+         * シンセウェーブ背景（星空・レトロ太陽・パースグリッド・スペクトラム山脈）
+         */
+        const bgCanvas = document.getElementById('bg-canvas');
+        const bgCtx = bgCanvas.getContext('2d');
+        let bgStars = [];
+        let bgGridOffset = 0;
+        let bgBeat = 0;
+        let bgTime = 0;
+        let bgLast = performance.now();
+        let bgW = 0, bgH = 0;
+
+        function resizeBg() {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            bgW = window.innerWidth;
+            bgH = window.innerHeight;
+            bgCanvas.width = Math.floor(bgW * dpr);
+            bgCanvas.height = Math.floor(bgH * dpr);
+            bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            bgStars = Array.from({ length: 150 }, () => ({
+                x: Math.random() * bgW,
+                y: Math.random() * bgH * 0.6,
+                r: Math.random() * 1.4 + 0.3,
+                tw: Math.random() * Math.PI * 2,
+                sp: 0.5 + Math.random() * 2
+            }));
+        }
+
+        function getSpectrumEnergy(spec, from, to) {
+            if (!spec) return 0;
+            let sum = 0;
+            for (let i = from; i < to; i++) {
+                sum += Math.max(0, (spec[i] + 90) / 90);
+            }
+            return sum / (to - from);
+        }
+
+        function drawBackground(now) {
+            const dt = Math.max(0, Math.min(100, now - bgLast));
+            bgLast = now;
+            bgTime += dt;
+
+            // テーマ色相を最短経路でなめらかに遷移
+            const dHue = ((targetThemeHue - themeHue + 540) % 360) - 180;
+            themeHue = (themeHue + dHue * Math.min(1, dt * 0.003) + 360) % 360;
+            const roundedHue = Math.round(themeHue);
+            if (roundedHue !== lastCssHue) {
+                document.documentElement.style.setProperty('--theme-hue', roundedHue);
+                lastCssHue = roundedHue;
+            }
+
+            const w = bgW, h = bgH;
+            const horizon = h * 0.6;
+            const hue = themeHue;
+            const gridHue = (hue + 120) % 360;
+            const spec = sound.getSpectrum();
+            const energy = getSpectrumEnergy(spec, 1, 8);
+
+            // 空
+            const sky = bgCtx.createLinearGradient(0, 0, 0, horizon);
+            sky.addColorStop(0, `hsl(${(hue + 40) % 360}, 70%, 3%)`);
+            sky.addColorStop(1, `hsl(${hue}, 70%, 12%)`);
+            bgCtx.fillStyle = sky;
+            bgCtx.fillRect(0, 0, w, horizon);
+
+            // 星
+            bgCtx.fillStyle = '#ffffff';
+            bgStars.forEach(s => {
+                s.x -= 0.004 * dt * s.sp;
+                if (s.x < 0) s.x += w;
+                bgCtx.globalAlpha = 0.25 + 0.75 * Math.abs(Math.sin(s.tw + bgTime * 0.0012 * s.sp));
+                bgCtx.fillRect(s.x, s.y, s.r, s.r);
+            });
+            bgCtx.globalAlpha = 1;
+
+            // レトロ太陽（ビートと音量で鼓動）
+            const sunR = Math.min(w, h) * 0.3 * (1 + energy * 0.06 + bgBeat * 0.025);
+            const sunX = w / 2;
+            const sunY = horizon - sunR * 0.3;
+            const glow = bgCtx.createRadialGradient(sunX, sunY, sunR * 0.5, sunX, sunY, sunR * 2.4);
+            glow.addColorStop(0, `hsla(${(hue + 330) % 360}, 100%, 60%, ${0.35 + bgBeat * 0.15})`);
+            glow.addColorStop(1, `hsla(${(hue + 330) % 360}, 100%, 60%, 0)`);
+            bgCtx.fillStyle = glow;
+            bgCtx.fillRect(0, 0, w, horizon);
+
+            bgCtx.save();
+            bgCtx.beginPath();
+            bgCtx.rect(0, 0, w, horizon);
+            bgCtx.clip();
+            bgCtx.beginPath();
+            bgCtx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+            const sunGrad = bgCtx.createLinearGradient(0, sunY - sunR, 0, sunY + sunR);
+            sunGrad.addColorStop(0, `hsl(${(hue + 60) % 360}, 100%, 68%)`);
+            sunGrad.addColorStop(1, `hsl(${(hue + 320) % 360}, 100%, 55%)`);
+            bgCtx.fillStyle = sunGrad;
+            bgCtx.fill();
+            // 太陽の横縞（下に向かって流れる）
+            bgCtx.fillStyle = `hsl(${hue}, 70%, 11%)`;
+            const stripeGap = sunR * 0.22;
+            const stripeShift = (bgTime * 0.012) % stripeGap;
+            for (let y = sunY + stripeShift; y < sunY + sunR; y += stripeGap) {
+                const t = (y - sunY) / sunR;
+                bgCtx.fillRect(sunX - sunR, y, sunR * 2, Math.max(1, t * stripeGap * 0.55));
+            }
+            bgCtx.restore();
+
+            // スペクトラム山脈（地平線上のイコライザー）
+            if (spec) {
+                const bars = 48;
+                const barW = w / bars;
+                bgCtx.fillStyle = `hsla(${hue}, 100%, 60%, 0.22)`;
+                for (let i = 0; i < bars; i++) {
+                    const mirrored = Math.abs(i - bars / 2);
+                    const bin = 1 + Math.floor(mirrored * 0.9);
+                    const v = Math.max(0, (spec[bin] + 90) / 90);
+                    const bh = v * v * h * 0.16;
+                    bgCtx.fillRect(i * barW + 1, horizon - bh, barW - 2, bh);
+                }
+            }
+
+            // 床
+            const floor = bgCtx.createLinearGradient(0, horizon, 0, h);
+            floor.addColorStop(0, `hsl(${hue}, 80%, 7%)`);
+            floor.addColorStop(1, `hsl(${hue}, 80%, 2%)`);
+            bgCtx.fillStyle = floor;
+            bgCtx.fillRect(0, horizon, w, h - horizon);
+
+            // パースグリッド（レベルが上がるほど高速スクロール）
+            const speed = (isPlaying && !isPaused ? 0.35 + level * 0.08 : 0.15);
+            bgGridOffset = (bgGridOffset + dt * 0.001 * speed) % 1;
+            const lineAlpha = 0.35 + bgBeat * 0.45;
+            bgCtx.lineWidth = 1.2;
+            const hLines = 16;
+            for (let i = 0; i < hLines; i++) {
+                const p = (i + bgGridOffset) / hLines;
+                const y = horizon + (h - horizon) * Math.pow(p, 2.2);
+                bgCtx.strokeStyle = `hsla(${gridHue}, 100%, 62%, ${lineAlpha * p})`;
+                bgCtx.beginPath();
+                bgCtx.moveTo(0, y);
+                bgCtx.lineTo(w, y);
+                bgCtx.stroke();
+            }
+            bgCtx.strokeStyle = `hsla(${gridHue}, 100%, 62%, ${lineAlpha * 0.8})`;
+            const vLines = 18;
+            const spread = w / 7;
+            for (let k = -vLines; k <= vLines; k++) {
+                bgCtx.beginPath();
+                bgCtx.moveTo(w / 2 + k * spread * 0.06, horizon);
+                bgCtx.lineTo(w / 2 + k * spread, h);
+                bgCtx.stroke();
+            }
+
+            // 地平線の発光ライン
+            const hz = bgCtx.createLinearGradient(0, horizon - 3, 0, horizon + 3);
+            hz.addColorStop(0, `hsla(${gridHue}, 100%, 70%, 0)`);
+            hz.addColorStop(0.5, `hsla(${gridHue}, 100%, 75%, ${0.6 + bgBeat * 0.4})`);
+            hz.addColorStop(1, `hsla(${gridHue}, 100%, 70%, 0)`);
+            bgCtx.fillStyle = hz;
+            bgCtx.fillRect(0, horizon - 3, w, 6);
+
+            // レベルアップ時のフラッシュ
+            if (screenFlash > 0) {
+                bgCtx.fillStyle = `hsla(${hue}, 100%, 85%, ${screenFlash * 0.35})`;
+                bgCtx.fillRect(0, 0, w, h);
+            }
+
+            bgBeat = Math.max(0, bgBeat - dt / 320);
+            requestAnimationFrame(drawBackground);
+        }
+
+        /**
+         * フィーバー（コンボ中）の見た目と音の切り替え
+         */
+        function setFever(on) {
+            boardContainer.classList.toggle('fever-mode', on);
+            sound.setFever(on);
+        }
+
+        /**
+         * 音符の波紋エフェクトを追加
+         */
+        function spawnNoteRipple(x, y, color, noteLabel = '') {
+            noteRipples.push({
+                x: (x + 0.5) * blockSize,
+                y: (y + 0.5) * blockSize,
+                radius: blockSize * 0.3,
+                maxRadius: blockSize * 2.2,
+                color: color,
+                alpha: 0.85,
+                label: noteLabel
+            });
+        }
+
+        /**
+         * 画面揺れ（スクリーンシェイク）発動
+         */
+        function triggerScreenShake(intensity, duration) {
+            screenShake.intensity = Math.max(screenShake.intensity, intensity);
+            screenShake.duration = Math.max(screenShake.duration, duration);
+        }
+
+        /**
+         * 画面サイズに応じたキャンバスサイズ調整
+         */
+        function resizeCanvas() {
+            const isMobile = window.innerWidth < 768;
+            // 画面の高さからヘッダー・フッターの余白を引いてブロックサイズを算出
+            let availableHeight;
+            if (isMobile) {
+                availableHeight = window.innerHeight - 230;
+            } else if (window.IS_TOUCH_DEVICE) {
+                // iPad等：下部のタッチコントローラー分を確保
+                const footerEl = document.getElementById('touch-controls');
+                const footerH = footerEl ? footerEl.offsetHeight : 160;
+                availableHeight = window.innerHeight - 110 - footerH;
+            } else {
+                availableHeight = window.innerHeight - 120;
+            }
+            
+            const maxBlockHeight = Math.floor(availableHeight / ROWS);
+            const maxBlockWidth = Math.floor((window.innerWidth - 40) / COLS);
+            
+            const maxSize = (window.IS_TOUCH_DEVICE && !isMobile) ? 40 : 32;
+            blockSize = Math.max(16, Math.min(maxSize, maxBlockHeight, maxBlockWidth));
+            
+            canvas.width = COLS * blockSize;
+            canvas.height = ROWS * blockSize;
+
+            if (isPlaying) {
+                draw();
+            } else {
+                drawEmptyBoard();
+            }
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+
+        /**
+         * 7種1巡（7-Bag）アルゴリズムによるピース生成
+         */
+        function getNextPieceType() {
+            if (bag.length === 0) {
+                bag = [...SHAPE_KEYS];
+                // フィッシャー–イェーツのシャッフル
+                for (let i = bag.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [bag[i], bag[j]] = [bag[j], bag[i]];
+                }
+            }
+            return bag.pop();
+        }
+
+        /**
+         * ピースオブジェクトの作成
+         */
+        function createPiece(type) {
+            const shapeData = SHAPES[type];
+            // 2次元配列のディープコピー
+            const matrix = shapeData.matrix.map(row => [...row]);
+            return {
+                type: type,
+                matrix: matrix,
+                color: shapeData.color,
+                shadow: shapeData.shadow,
+                x: Math.floor(COLS / 2) - Math.floor(matrix[0].length / 2),
+                y: 0
+            };
+        }
+
+        /**
+         * ボードの初期化
+         */
+        function createBoard() {
+            return Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+        }
+
+        /**
+         * ゲームの初期化と開始
+         */
+        function startGame() {
+            sound.init();
+            board = createBoard();
+            bag = [];
+            particles = [];
+            lineFlashes = [];
+            floatingTexts = [];
+            dropTrails = [];
+            shockwaves = [];
+            noteRipples = [];
+            beatPulseAlpha = 0;
+            comboCount = -1;
+            screenShake = { intensity: 0, duration: 0 };
+            hitStopFrames = 0;
+            lockFlashes = [];
+            screenFlash = 0;
+            if (gameOverAnimId) cancelAnimationFrame(gameOverAnimId);
+            gameOverAnimId = null;
+            sound.resetMusic();
+            setFever(false);
+            setThemeForLevel(1);
+            boardContainer.classList.remove('danger-mode');
+            boardContainer.style.transform = '';
+            score = 0;
+            lines = 0;
+            level = 1;
+            dropInterval = 1000;
+            lockTimer = 0;
+            lockMoveCount = 0;
+            holdPieceType = null;
+            canHold = true;
+            isGameOver = false;
+            isPaused = false;
+            isPlaying = true;
+
+            visualOffsetY = 0;
+            keyState.left = false;
+            keyState.right = false;
+            keyState.down = false;
+            activeHorizontalDir = 0;
+            dasTimer = 0;
+            arrTimer = 0;
+            softDropTimer = 0;
+
+            nextPieceType = getNextPieceType();
+            spawnPiece();
+            updateUI();
+            drawSidePanels();
+
+            overlay.classList.add('hidden');
+            finalScoreBox.classList.add('hidden');
+            pauseBtn.textContent = 'PAUSE';
+
+            if (animationId) cancelAnimationFrame(animationId);
+            lastTime = performance.now();
+            update(performance.now());
+        }
+
+        /**
+         * 新しいピースの出現
+         */
+        function spawnPiece() {
+            currentPiece = createPiece(nextPieceType);
+            nextPieceType = getNextPieceType();
+            canHold = true;
+            visualOffsetY = 0;
+            dropCounter = 0;
+            lockTimer = 0;
+            lockMoveCount = 0;
+
+            // ヘッダーの現在の音色バッジを更新
+            const shapeInfo = SHAPES[currentPiece.type];
+            currentInstBadge.textContent = `♪ ${shapeInfo.name}`;
+            currentInstBadge.style.color = shapeInfo.color;
+            currentInstBadge.style.borderColor = shapeInfo.color;
+
+            drawSidePanels();
+
+            if (collide(board, currentPiece)) {
+                gameOver();
+            }
+        }
+
+        /**
+         * 接地判定（真下に1マス移動すると衝突するかどうか）
+         */
+        function isPieceGrounded() {
+            if (!currentPiece) return false;
+            currentPiece.y++;
+            const grounded = collide(board, currentPiece);
+            currentPiece.y--;
+            return grounded;
+        }
+
+        /**
+         * ピースを確定（ロック）させて次のピースへ
+         */
+        function lockCurrentPiece() {
+            visualOffsetY = 0;
+            spawnLockFlash(currentPiece);
+            merge(board, currentPiece);
+            const centerX = currentPiece.x + currentPiece.matrix[0].length / 2;
+            sound.playPieceNote(currentPiece.type, centerX, 'drop');
+            spawnNoteRipple(centerX, currentPiece.y + 1, currentPiece.color, sound.getNoteForPosition(centerX));
+            const cleared = clearLines();
+            if (!cleared) {
+                comboCount = -1;
+                setFever(false);
+            }
+            spawnPiece();
+        }
+
+        /**
+         * 衝突判定
+         */
+        function collide(boardMatrix, piece) {
+            const m = piece.matrix;
+            for (let y = 0; y < m.length; y++) {
+                for (let x = 0; x < m[y].length; x++) {
+                    if (m[y][x] !== 0) {
+                        const newX = piece.x + x;
+                        const newY = piece.y + y;
+                        if (
+                            newX < 0 ||
+                            newX >= COLS ||
+                            newY >= ROWS ||
+                            (newY >= 0 && boardMatrix[newY][newX] !== null)
+                        ) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        /**
+         * ピースのボードへの固定
+         */
+        function merge(boardMatrix, piece) {
+            piece.matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        const boardY = piece.y + y;
+                        const boardX = piece.x + x;
+                        if (boardY >= 0 && boardY < ROWS && boardX >= 0 && boardX < COLS) {
+                            boardMatrix[boardY][boardX] = {
+                                type: piece.type, // ライン消去時の音色演奏用にピース種類を保存
+                                color: piece.color,
+                                shadow: piece.shadow
+                            };
+                        }
+                    }
+                });
+            });
+        }
+
+        /**
+         * 左右移動
+         */
+        function movePiece(dir) {
+            if (!currentPiece || isGameOver || isPaused) return;
+            currentPiece.x += dir;
+            if (collide(board, currentPiece)) {
+                currentPiece.x -= dir;
+            } else {
+                const centerX = currentPiece.x + currentPiece.matrix[0].length / 2;
+                sound.playPieceNote(currentPiece.type, centerX, 'move');
+                // 接地中に移動できた場合、ロックタイマーをリセットして遊び時間を延長
+                if (isPieceGrounded() && lockMoveCount < MAX_LOCK_MOVES) {
+                    lockTimer = 0;
+                    lockMoveCount++;
+                }
+            }
+        }
+
+        /**
+         * 回転処理（簡易ウォールキック付き）
+         */
+        function rotateMatrix(matrix, dir) {
+            const N = matrix.length;
+            const result = Array.from({ length: N }, () => Array(N).fill(0));
+            for (let y = 0; y < N; y++) {
+                for (let x = 0; x < N; x++) {
+                    if (dir > 0) {
+                        result[x][N - 1 - y] = matrix[y][x];
+                    } else {
+                        result[N - 1 - x][y] = matrix[y][x];
+                    }
+                }
+            }
+            return result;
+        }
+
+        function rotatePiece(dir) {
+            if (!currentPiece || isGameOver || isPaused) return;
+            const originalMatrix = currentPiece.matrix;
+            const originalX = currentPiece.x;
+            currentPiece.matrix = rotateMatrix(currentPiece.matrix, dir);
+
+            // 壁や他ブロックと重なった場合のスライド補正（ウォールキック）
+            const offsets = [0, 1, -1, 2, -2];
+            for (let offset of offsets) {
+                currentPiece.x = originalX + offset;
+                if (!collide(board, currentPiece)) {
+                    const centerX = currentPiece.x + currentPiece.matrix[0].length / 2;
+                    sound.playPieceNote(currentPiece.type, centerX, 'rotate');
+                    spawnNoteRipple(centerX, currentPiece.y + 1, currentPiece.color);
+                    // 接地中に回転できた場合、ロックタイマーをリセットして遊び時間を延長
+                    if (isPieceGrounded() && lockMoveCount < MAX_LOCK_MOVES) {
+                        lockTimer = 0;
+                        lockMoveCount++;
+                    }
+                    return;
+                }
+            }
+
+            // 回転不可能な場合は元に戻す
+            currentPiece.matrix = originalMatrix;
+            currentPiece.x = originalX;
+        }
+
+        /**
+         * ソフトドロップ・自然落下
+         */
+        function dropPiece(isManual = false) {
+            if (!currentPiece || isGameOver || isPaused) return;
+            currentPiece.y++;
+            if (collide(board, currentPiece)) {
+                currentPiece.y--;
+                visualOffsetY = 0;
+                // ここでは即座に固定せず、update()内のロックタイマーに任せる
+            } else {
+                // 1マス落ちた瞬間、視覚オフセットを-1から0へ滑らかに戻す
+                visualOffsetY = isManual ? -0.35 : -1.0;
+                if (isManual) {
+                    score += 1;
+                    updateUI();
+                }
+            }
+            dropCounter = 0;
+        }
+
+        /**
+         * ハードドロップ（一気に落下＋ビーム＆衝撃波エフェクト）
+         */
+        function hardDrop() {
+            if (!currentPiece || isGameOver || isPaused) return;
+            const startY = currentPiece.y;
+            let dropDistance = 0;
+            while (!collide(board, currentPiece)) {
+                currentPiece.y++;
+                dropDistance++;
+            }
+            currentPiece.y--;
+            const endY = currentPiece.y;
+
+            if (dropDistance > 1) {
+                score += (dropDistance - 1) * 2;
+                updateUI();
+
+                // ハードドロップの光の軌跡（ビームトレイル）を生成
+                currentPiece.matrix.forEach((row, y) => {
+                    row.forEach((val, x) => {
+                        if (val !== 0) {
+                            dropTrails.push({
+                                x: (currentPiece.x + x) * blockSize,
+                                y1: (startY + y) * blockSize,
+                                y2: (endY + y + 1) * blockSize,
+                                width: blockSize,
+                                color: currentPiece.color,
+                                alpha: 0.75
+                            });
+                        }
+                    });
+                });
+
+                // 着地衝撃波＆スパーク
+                const impactX = (currentPiece.x + currentPiece.matrix[0].length / 2) * blockSize;
+                const impactY = (endY + 2) * blockSize;
+                shockwaves.push({
+                    x: impactX,
+                    y: Math.min(canvas.height, impactY),
+                    radius: 5,
+                    maxRadius: blockSize * 3.5,
+                    color: currentPiece.color,
+                    alpha: 0.9
+                });
+                triggerScreenShake(5, 120);
+            }
+
+            spawnLockFlash(currentPiece);
+            merge(board, currentPiece);
+            const centerX = currentPiece.x + currentPiece.matrix[0].length / 2;
+            sound.playPieceNote(currentPiece.type, centerX, 'harddrop');
+            spawnNoteRipple(centerX, currentPiece.y + 1, currentPiece.color, sound.getNoteForPosition(centerX));
+            const cleared = clearLines();
+            if (!cleared) {
+                comboCount = -1;
+                setFever(false);
+            }
+            spawnPiece();
+            dropCounter = 0;
+        }
+
+        /**
+         * ホールド機能（現在のピースを一時保管・交換）
+         */
+        function holdPiece() {
+            if (!currentPiece || !canHold || isGameOver || isPaused) return;
+            const centerX = currentPiece.x + currentPiece.matrix[0].length / 2;
+            sound.playPieceNote(currentPiece.type, centerX, 'hold');
+            const currentType = currentPiece.type;
+            if (holdPieceType === null) {
+                holdPieceType = currentType;
+                spawnPiece();
+            } else {
+                const tempType = holdPieceType;
+                holdPieceType = currentType;
+                currentPiece = createPiece(tempType);
+                visualOffsetY = 0;
+                dropCounter = 0;
+                lockTimer = 0;
+                lockMoveCount = 0;
+                const shapeInfo = SHAPES[currentPiece.type];
+                currentInstBadge.textContent = `♪ ${shapeInfo.name}`;
+                currentInstBadge.style.color = shapeInfo.color;
+                currentInstBadge.style.borderColor = shapeInfo.color;
+                if (collide(board, currentPiece)) {
+                    gameOver();
+                    return;
+                }
+            }
+            canHold = false;
+            drawSidePanels();
+        }
+
+        /**
+         * ライン消去判定とスコア・レベル加算・音楽シーケンス再生
+         */
+        function clearLines() {
+            let clearedRows = [];
+
+            for (let y = ROWS - 1; y >= 0; y--) {
+                if (board[y].every(cell => cell !== null)) {
+                    clearedRows.push(y);
+                }
+            }
+
+            if (clearedRows.length > 0) {
+                const linesCleared = clearedRows.length;
+                comboCount++;
+                const lineScores = [0, 100, 300, 500, 800];
+                const comboBonus = comboCount > 0 ? comboCount * 50 * level : 0;
+                const earnedScore = lineScores[linesCleared] * level + comboBonus;
+
+                if (comboCount >= 1) {
+                    setFever(true);
+                }
+
+                // ブロックが消える前に座標と色・種類を参照してエフェクト＆メロディを生成
+                const clearedRowsData = clearedRows.map(rowY => [...board[rowY]]);
+                triggerLineClearEffects(clearedRows, linesCleared, earnedScore, comboCount);
+                sound.playLineSequence(clearedRowsData, comboCount);
+
+                // 揃った行を削除して上から空行を補充
+                // （下の行から splice すると行がずれて別の行を消してしまうため、まとめて除去する）
+                const clearedSet = new Set(clearedRows);
+                board = board.filter((_, rowY) => !clearedSet.has(rowY));
+                while (board.length < ROWS) {
+                    board.unshift(Array(COLS).fill(null));
+                }
+
+                score += earnedScore;
+                lines += linesCleared;
+                
+                // 10ラインごとにレベルアップ
+                const prevLevel = level;
+                level = Math.floor(lines / 10) + 1;
+                if (level > prevLevel) {
+                    triggerLevelUp();
+                }
+                // レベルに応じて落下速度アップ
+                dropInterval = Math.max(100, 1000 - (level - 1) * 85);
+
+                updateUI();
+                return true;
+            }
+            return false;
+        }
+
+        /**
+         * ピース固定時の白フラッシュ＆小さな火花
+         */
+        function spawnLockFlash(piece) {
+            const cells = [];
+            piece.matrix.forEach((row, y) => {
+                row.forEach((v, x) => {
+                    if (v) cells.push({ x: piece.x + x, y: piece.y + y });
+                });
+            });
+            lockFlashes.push({ cells, alpha: 0.85, color: piece.color });
+
+            // ピース底面から火花
+            cells.forEach(c => {
+                const below = c.y + 1;
+                if (!cells.some(o => o.x === c.x && o.y === below)) {
+                    for (let i = 0; i < 2; i++) {
+                        particles.push({
+                            x: (c.x + Math.random()) * blockSize,
+                            y: (c.y + 1) * blockSize,
+                            vx: (Math.random() - 0.5) * 4,
+                            vy: -Math.random() * 2.5,
+                            size: 1.5 + Math.random() * 1.5,
+                            color: '#ffffff',
+                            alpha: 0.9,
+                            decay: 0.05 + Math.random() * 0.03,
+                            isSpark: true
+                        });
+                    }
+                }
+            });
+        }
+
+        /**
+         * レベルアップ演出（テーマ変更・BPMアップ・フラッシュ）
+         */
+        function triggerLevelUp() {
+            sound.setLevel(level);
+            sound.playLevelUp();
+            setThemeForLevel(level);
+            const theme = THEMES[(level - 1) % THEMES.length];
+            const color = `hsl(${theme.hue}, 100%, 65%)`;
+            screenFlash = 0.7;
+            floatingTexts.push({
+                text: `LEVEL ${level}`,
+                x: canvas.width / 2,
+                y: canvas.height * 0.32,
+                vy: -0.5,
+                alpha: 2.0,
+                scale: 1.7,
+                color: color
+            });
+            floatingTexts.push({
+                text: theme.name,
+                x: canvas.width / 2,
+                y: canvas.height * 0.32 + blockSize * 1.2,
+                vy: -0.5,
+                alpha: 2.0,
+                scale: 0.8,
+                color: color
+            });
+            shockwaves.push({
+                x: canvas.width / 2,
+                y: canvas.height * 0.32,
+                radius: 10,
+                maxRadius: canvas.height,
+                color: color,
+                alpha: 1.0
+            });
+            triggerScreenShake(10, 300);
+        }
+
+        /**
+         * エフェクト生成処理（超ドパドパ仕様）
+         */
+        function triggerLineClearEffects(clearedRows, linesCleared, earnedScore, combo) {
+            const centerX = canvas.width / 2;
+            const avgY = (clearedRows.reduce((a, b) => a + b, 0) / clearedRows.length + 0.5) * blockSize;
+            const isTetris = linesCleared === 4;
+
+            // 画面揺れ＆ヒットストップ
+            const shakePower = isTetris ? 18 : (linesCleared * 4 + combo * 2);
+            triggerScreenShake(shakePower, isTetris ? 400 : 220);
+            if (isTetris || combo >= 2) {
+                hitStopFrames = isTetris ? 5 : 3;
+            }
+
+            // 衝撃波リング
+            shockwaves.push({
+                x: centerX,
+                y: avgY,
+                radius: 10,
+                maxRadius: canvas.width * (isTetris ? 1.3 : 0.9),
+                color: isTetris ? '#ffea00' : '#00f3ff',
+                alpha: 1.0
+            });
+
+            clearedRows.forEach(rowY => {
+                // 1. ラインの超発光フラッシュエフェクト
+                lineFlashes.push({
+                    y: rowY * blockSize,
+                    alpha: 1.2,
+                    isTetris: isTetris
+                });
+
+                // 2. 各ブロックから大量の光のパーティクル＆スパークを飛散させる
+                const particleCount = isTetris ? 18 : 12;
+                for (let x = 0; x < COLS; x++) {
+                    const cell = board[rowY][x];
+                    const color = cell ? cell.color : '#00f3ff';
+                    const px = (x + 0.5) * blockSize;
+                    const py = (rowY + 0.5) * blockSize;
+
+                    for (let i = 0; i < particleCount; i++) {
+                        const angle = Math.random() * Math.PI * 2;
+                        const speed = (isTetris ? 3.0 : 2.0) + Math.random() * 7.5;
+                        const isSpark = i % 3 === 0;
+                        particles.push({
+                            x: px,
+                            y: py,
+                            vx: Math.cos(angle) * speed,
+                            vy: Math.sin(angle) * speed - 2.5,
+                            size: isSpark ? (2 + Math.random() * 2) : (3 + Math.random() * 4.5),
+                            color: isSpark ? '#ffffff' : color,
+                            alpha: 1.0,
+                            decay: 0.015 + Math.random() * 0.02,
+                            isSpark: isSpark
+                        });
+                    }
+                }
+            });
+
+            // 3. スコア＆コンボテキストのド派手ポップアップ
+            const labels = ['', 'SINGLE!', 'DOUBLE!!', 'TRIPLE!!!', 'TETRIS!!!!'];
+            const labelColor = isTetris ? '#ffea00' : (linesCleared >= 2 ? '#d946ef' : '#00f3ff');
+
+            floatingTexts.push({
+                text: `${labels[linesCleared]} +${earnedScore.toLocaleString()}`,
+                x: centerX,
+                y: avgY,
+                vy: -1.8,
+                alpha: 1.2,
+                scale: isTetris ? 1.55 : (1.0 + linesCleared * 0.12),
+                color: labelColor
+            });
+
+            if (combo > 0) {
+                floatingTexts.push({
+                    text: `${combo} COMBO!! 🔥`,
+                    x: centerX,
+                    y: avgY - blockSize * 1.1,
+                    vy: -2.2,
+                    alpha: 1.3,
+                    scale: Math.min(1.8, 1.1 + combo * 0.1),
+                    color: '#ff2a5f'
+                });
+            }
+        }
+
+        /**
+         * エフェクトの更新と描画
+         */
+        function updateAndDrawEffects(deltaTime) {
+            const dtFactor = deltaTime / 16.67; // 60fps基準の補正係数
+
+            // 音符の波紋＆音階テキストの描画
+            for (let i = noteRipples.length - 1; i >= 0; i--) {
+                const nr = noteRipples[i];
+                nr.radius += (nr.maxRadius - nr.radius) * 0.14 * dtFactor;
+                nr.alpha -= 0.035 * dtFactor;
+                if (nr.alpha <= 0) {
+                    noteRipples.splice(i, 1);
+                    continue;
+                }
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(nr.x, nr.y, nr.radius, 0, Math.PI * 2);
+                ctx.strokeStyle = nr.color;
+                ctx.lineWidth = 2;
+                ctx.globalAlpha = Math.max(0, nr.alpha);
+                ctx.stroke();
+
+                if (nr.label) {
+                    ctx.font = `700 ${Math.round(blockSize * 0.45)}px 'Orbitron', sans-serif`;
+                    ctx.fillStyle = nr.color;
+                    ctx.textAlign = 'center';
+                    ctx.fillText(`♪${nr.label}`, nr.x, nr.y - nr.radius * 0.6);
+                }
+                ctx.restore();
+            }
+
+            // 0. 画面揺れ（スクリーンシェイク）の適用
+            if (screenShake.duration > 0) {
+                screenShake.duration -= deltaTime;
+                const dx = (Math.random() - 0.5) * screenShake.intensity * 2;
+                const dy = (Math.random() - 0.5) * screenShake.intensity * 2;
+                boardContainer.style.transform = `translate(${dx}px, ${dy}px)`;
+                screenShake.intensity *= 0.9;
+            } else {
+                boardContainer.style.transform = '';
+                screenShake.intensity = 0;
+            }
+
+            // 0.5 ハードドロップの光の軌跡（ビームトレイル）
+            for (let i = dropTrails.length - 1; i >= 0; i--) {
+                const trail = dropTrails[i];
+                trail.alpha -= 0.065 * dtFactor;
+                if (trail.alpha <= 0) {
+                    dropTrails.splice(i, 1);
+                    continue;
+                }
+                ctx.save();
+                const grad = ctx.createLinearGradient(0, trail.y1, 0, trail.y2);
+                grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+                grad.addColorStop(1, trail.color);
+                ctx.globalAlpha = trail.alpha;
+                ctx.fillStyle = grad;
+                ctx.fillRect(trail.x + 2, trail.y1, trail.width - 4, trail.y2 - trail.y1);
+                ctx.restore();
+            }
+
+            // 0.8 衝撃波リング
+            for (let i = shockwaves.length - 1; i >= 0; i--) {
+                const sw = shockwaves[i];
+                sw.radius += (sw.maxRadius - sw.radius) * 0.18 * dtFactor;
+                sw.alpha -= 0.045 * dtFactor;
+                if (sw.alpha <= 0) {
+                    shockwaves.splice(i, 1);
+                    continue;
+                }
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+                ctx.strokeStyle = sw.color;
+                ctx.lineWidth = 4 * sw.alpha;
+                ctx.globalAlpha = Math.max(0, sw.alpha);
+                ctx.shadowColor = sw.color;
+                ctx.shadowBlur = 15;
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            // 1. ラインフラッシュの描画
+            for (let i = lineFlashes.length - 1; i >= 0; i--) {
+                const flash = lineFlashes[i];
+                flash.alpha -= 0.055 * dtFactor;
+                if (flash.alpha <= 0) {
+                    lineFlashes.splice(i, 1);
+                    continue;
+                }
+                ctx.save();
+                ctx.fillStyle = flash.isTetris 
+                    ? `rgba(255, 234, 0, ${Math.min(1, flash.alpha)})` 
+                    : `rgba(255, 255, 255, ${Math.min(1, flash.alpha)})`;
+                ctx.shadowColor = flash.isTetris ? '#ffea00' : '#00f3ff';
+                ctx.shadowBlur = 30;
+                const expand = (1.2 - flash.alpha) * 12;
+                ctx.fillRect(0, flash.y - expand / 2, canvas.width, blockSize + expand);
+                ctx.restore();
+            }
+
+            // 1.5 ピース固定時の白フラッシュ
+            for (let i = lockFlashes.length - 1; i >= 0; i--) {
+                const lf = lockFlashes[i];
+                lf.alpha -= 0.09 * dtFactor;
+                if (lf.alpha <= 0) {
+                    lockFlashes.splice(i, 1);
+                    continue;
+                }
+                ctx.save();
+                ctx.globalAlpha = lf.alpha;
+                ctx.fillStyle = '#ffffff';
+                ctx.shadowColor = lf.color;
+                ctx.shadowBlur = 18;
+                lf.cells.forEach(c => {
+                    ctx.fillRect(c.x * blockSize + 1, c.y * blockSize + 1, blockSize - 2, blockSize - 2);
+                });
+                ctx.restore();
+            }
+
+            // 1.8 レベルアップ時の全画面フラッシュ
+            if (screenFlash > 0) {
+                ctx.save();
+                ctx.fillStyle = `hsla(${themeHue}, 100%, 85%, ${screenFlash * 0.6})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.restore();
+                screenFlash = Math.max(0, screenFlash - 0.025 * dtFactor);
+            }
+
+            // 2. パーティクルの更新と描画
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx * dtFactor;
+                p.y += p.vy * dtFactor;
+                p.vy += 0.22 * dtFactor; // 重力効果
+                p.vx *= 0.98; // 空気抵抗
+                p.alpha -= p.decay * dtFactor;
+
+                if (p.alpha <= 0) {
+                    particles.splice(i, 1);
+                    continue;
+                }
+
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, p.alpha);
+                ctx.fillStyle = p.color;
+                ctx.shadowColor = p.color;
+                ctx.shadowBlur = 12;
+                if (p.isSpark) {
+                    // 光の尾を引くスパーク
+                    ctx.beginPath();
+                    ctx.moveTo(p.x, p.y);
+                    ctx.lineTo(p.x - p.vx * 2.5, p.y - p.vy * 2.5);
+                    ctx.strokeStyle = p.color;
+                    ctx.lineWidth = p.size;
+                    ctx.stroke();
+                } else {
+                    ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+                }
+                ctx.restore();
+            }
+
+            // 3. ポップアップテキストの更新と描画
+            for (let i = floatingTexts.length - 1; i >= 0; i--) {
+                const ft = floatingTexts[i];
+                ft.y += ft.vy * dtFactor;
+                ft.vy *= 0.96; // 減速しながら浮かぶ
+                ft.alpha -= 0.018 * dtFactor;
+
+                if (ft.alpha <= 0) {
+                    floatingTexts.splice(i, 1);
+                    continue;
+                }
+
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, Math.min(1, ft.alpha));
+                ctx.font = `900 ${Math.round(blockSize * 0.72 * ft.scale)}px 'Orbitron', sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.lineWidth = 4;
+                ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+                ctx.strokeText(ft.text, ft.x, ft.y);
+                ctx.fillStyle = '#ffffff';
+                ctx.shadowColor = ft.color;
+                ctx.shadowBlur = 20;
+                ctx.fillText(ft.text, ft.x, ft.y);
+                ctx.restore();
+            }
+        }
+
+        /**
+         * ゴースト（落下予測位置）のY座標計算
+         */
+        function getGhostY() {
+            const ghost = {
+                matrix: currentPiece.matrix,
+                x: currentPiece.x,
+                y: currentPiece.y
+            };
+            while (!collide(board, ghost)) {
+                ghost.y++;
+            }
+            return ghost.y - 1;
+        }
+
+        /**
+         * 描画処理
+         */
+        function drawBlock(context, x, y, size, color, shadow, isGhost = false, offsetY = 0) {
+            const px = x * size;
+            const py = (y + offsetY) * size;
+            const padding = 1;
+
+            if (isGhost) {
+                context.fillStyle = color;
+                context.globalAlpha = 0.08;
+                context.fillRect(px + 2, py + 2, size - 4, size - 4);
+                context.strokeStyle = color;
+                context.lineWidth = 1.5;
+                context.globalAlpha = 0.45;
+                context.strokeRect(px + 2.5, py + 2.5, size - 5, size - 5);
+                context.globalAlpha = 1.0;
+                return;
+            }
+
+            const inner = size - padding * 2;
+
+            // ブロック本体（ネオン発光）
+            context.fillStyle = color;
+            context.shadowColor = shadow;
+            context.shadowBlur = 10;
+            context.fillRect(px + padding, py + padding, inner, inner);
+            context.shadowBlur = 0;
+
+            // ガラスのような光沢グラデーション
+            const gloss = context.createLinearGradient(px, py, px, py + size);
+            gloss.addColorStop(0, 'rgba(255, 255, 255, 0.5)');
+            gloss.addColorStop(0.45, 'rgba(255, 255, 255, 0.08)');
+            gloss.addColorStop(1, 'rgba(0, 0, 0, 0.28)');
+            context.fillStyle = gloss;
+            context.fillRect(px + padding, py + padding, inner, inner);
+
+            // 中心の発光コア
+            context.fillStyle = 'rgba(255, 255, 255, 0.18)';
+            const core = inner * 0.36;
+            context.fillRect(px + (size - core) / 2, py + (size - core) / 2, core, core);
+
+            // 枠線
+            context.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+            context.lineWidth = 1;
+            context.strokeRect(px + padding + 0.5, py + padding + 0.5, inner - 1, inner - 1);
+        }
+
+        function drawEmptyBoard() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // リズムビートに合わせた背景グリッドの光脈動
+            if (beatPulseAlpha > 0) {
+                ctx.fillStyle = `hsla(${themeHue}, 100%, 55%, ${beatPulseAlpha * 0.15})`;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                beatPulseAlpha = Math.max(0, beatPulseAlpha - 0.015);
+            }
+
+            // 盤面の底から立ち上がるスペクトラム・ビジュアライザー
+            const spec = isPlaying ? sound.getSpectrum() : null;
+            if (spec) {
+                for (let x = 0; x < COLS; x++) {
+                    const v = Math.max(0, (spec[1 + x * 2] + 90) / 90);
+                    const barH = v * v * canvas.height * 0.45;
+                    const grad = ctx.createLinearGradient(0, canvas.height - barH, 0, canvas.height);
+                    grad.addColorStop(0, `hsla(${(themeHue + x * 12) % 360}, 100%, 60%, 0)`);
+                    grad.addColorStop(1, `hsla(${(themeHue + x * 12) % 360}, 100%, 60%, ${0.08 + v * 0.14})`);
+                    ctx.fillStyle = grad;
+                    ctx.fillRect(x * blockSize + 2, canvas.height - barH, blockSize - 4, barH);
+                }
+            }
+
+            // 背景グリッド線（音階ガイドを兼ねた縦ライン）
+            ctx.strokeStyle = `rgba(51, 65, 85, ${0.3 + beatPulseAlpha * 0.6})`;
+            ctx.lineWidth = 1;
+            for (let x = 0; x <= COLS; x++) {
+                ctx.beginPath();
+                ctx.moveTo(x * blockSize, 0);
+                ctx.lineTo(x * blockSize, canvas.height);
+                ctx.stroke();
+            }
+            for (let y = 0; y <= ROWS; y++) {
+                ctx.beginPath();
+                ctx.moveTo(0, y * blockSize);
+                ctx.lineTo(canvas.width, y * blockSize);
+                ctx.stroke();
+            }
+
+            // 盤面下部にさりげなく音階（ド・レ・ミ・ソ・ラ）のガイドを表示
+            if (sound && sound.scaleNotes) {
+                ctx.save();
+                ctx.font = `700 ${Math.max(9, Math.round(blockSize * 0.32))}px 'Orbitron', sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.fillStyle = 'rgba(148, 163, 184, 0.28)';
+                for (let x = 0; x < COLS; x++) {
+                    ctx.fillText(sound.scaleNotes[x], (x + 0.5) * blockSize, canvas.height - 6);
+                }
+                ctx.restore();
+            }
+        }
+
+        function draw() {
+            drawEmptyBoard();
+
+            // 積み上がり危険ゾーン（上4段にブロックがあると赤く脈動）
+            let danger = false;
+            for (let y = 0; y < 4 && !danger; y++) {
+                if (board[y] && board[y].some(cell => cell !== null)) danger = true;
+            }
+            if (danger && isPlaying) {
+                const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 110);
+                const dz = ctx.createLinearGradient(0, 0, 0, blockSize * 6);
+                dz.addColorStop(0, `rgba(255, 42, 95, ${0.22 + pulse * 0.18})`);
+                dz.addColorStop(1, 'rgba(255, 42, 95, 0)');
+                ctx.fillStyle = dz;
+                ctx.fillRect(0, 0, canvas.width, blockSize * 6);
+            }
+            if (!boardContainer.classList.contains('fever-mode')) {
+                boardContainer.classList.toggle('danger-mode', danger && isPlaying);
+            } else {
+                boardContainer.classList.remove('danger-mode');
+            }
+
+            // 固定されたブロックの描画
+            for (let y = 0; y < ROWS; y++) {
+                for (let x = 0; x < COLS; x++) {
+                    if (board[y][x] !== null) {
+                        drawBlock(ctx, x, y, blockSize, board[y][x].color, board[y][x].shadow);
+                    }
+                }
+            }
+
+            if (currentPiece) {
+                // ゴーストの描画
+                const ghostY = getGhostY();
+                currentPiece.matrix.forEach((row, y) => {
+                    row.forEach((value, x) => {
+                        if (value !== 0) {
+                            drawBlock(ctx, currentPiece.x + x, ghostY + y, blockSize, currentPiece.color, currentPiece.shadow, true, 0);
+                        }
+                    });
+                });
+
+                // 接地直前（下にブロックや床がある場合）は視覚オフセットを0にしてめり込みを防止
+                const isGrounded = ghostY <= currentPiece.y;
+                const renderOffsetY = isGrounded ? 0 : visualOffsetY;
+
+                // 操作中ピースの描画（なめらかな落下補間付き）
+                currentPiece.matrix.forEach((row, y) => {
+                    row.forEach((value, x) => {
+                        if (value !== 0) {
+                            drawBlock(ctx, currentPiece.x + x, currentPiece.y + y, blockSize, currentPiece.color, currentPiece.shadow, false, renderOffsetY);
+                        }
+                    });
+                });
+            }
+        }
+
+        /**
+         * NEXT と HOLD キャンバスの描画
+         */
+        function drawMiniPiece(context, canvasEl, type, dimmed = false) {
+            context.clearRect(0, 0, canvasEl.width, canvasEl.height);
+            if (!type) return;
+
+            const shapeData = SHAPES[type];
+            const matrix = shapeData.matrix;
+            const miniSize = Math.floor(canvasEl.width / 5);
+
+            // 中央寄せのためのオフセット計算
+            let minX = 4, maxX = 0, minY = 4, maxY = 0;
+            for (let y = 0; y < matrix.length; y++) {
+                for (let x = 0; x < matrix[y].length; x++) {
+                    if (matrix[y][x]) {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            const pieceWidth = (maxX - minX + 1) * miniSize;
+            const pieceHeight = (maxY - minY + 1) * miniSize;
+            const offsetX = (canvasEl.width - pieceWidth) / 2 - minX * miniSize;
+            const offsetY = (canvasEl.height - pieceHeight) / 2 - minY * miniSize;
+
+            if (dimmed) context.globalAlpha = 0.4;
+
+            for (let y = 0; y < matrix.length; y++) {
+                for (let x = 0; x < matrix[y].length; x++) {
+                    if (matrix[y][x]) {
+                        const px = offsetX + x * miniSize;
+                        const py = offsetY + y * miniSize;
+                        context.fillStyle = shapeData.color;
+                        context.fillRect(px + 1, py + 1, miniSize - 2, miniSize - 2);
+                        context.strokeStyle = 'rgba(255,255,255,0.5)';
+                        context.strokeRect(px + 1, py + 1, miniSize - 2, miniSize - 2);
+                    }
+                }
+            }
+            context.globalAlpha = 1.0;
+        }
+
+        function drawSidePanels() {
+            // PC用
+            drawMiniPiece(nextCtxPC, nextCanvasPC, nextPieceType);
+            drawMiniPiece(holdCtxPC, holdCanvasPC, holdPieceType, !canHold);
+            // モバイル用
+            drawMiniPiece(nextCtxMob, nextCanvasMob, nextPieceType);
+            drawMiniPiece(holdCtxMob, holdCanvasMob, holdPieceType, !canHold);
+        }
+
+        /**
+         * UIテキスト更新
+         */
+        function updateUI() {
+            document.getElementById('score-pc').textContent = score.toLocaleString();
+            document.getElementById('level-pc').textContent = level;
+            document.getElementById('lines-pc').textContent = lines;
+
+            document.getElementById('score-mobile').textContent = score.toLocaleString();
+            document.getElementById('level-mobile').textContent = level;
+            document.getElementById('lines-mobile').textContent = lines;
+        }
+
+        /**
+         * 一時停止（ポーズ）の切り替え
+         */
+        function togglePause() {
+            if (!isPlaying || isGameOver) return;
+            isPaused = !isPaused;
+            if (isPaused) {
+                overlayTitle.textContent = 'PAUSED';
+                overlaySubtitle.textContent = '一時停止中';
+                startBtn.textContent = 'RESUME';
+                finalScoreBox.classList.add('hidden');
+                overlay.classList.remove('hidden');
+                pauseBtn.textContent = 'RESUME';
+                if (animationId) cancelAnimationFrame(animationId);
+            } else {
+                overlay.classList.add('hidden');
+                pauseBtn.textContent = 'PAUSE';
+                lastTime = performance.now();
+                update(performance.now());
+            }
+        }
+
+        /**
+         * ゲームオーバー処理
+         */
+        function gameOver() {
+            isGameOver = true;
+            isPlaying = false;
+            setFever(false);
+            boardContainer.classList.remove('danger-mode');
+            sound.playGameOver();
+            if (animationId) cancelAnimationFrame(animationId);
+            currentPiece = null;
+            triggerScreenShake(12, 350);
+
+            let row = ROWS - 1;
+            let lastStep = performance.now();
+            let lastFrame = lastStep;
+            let overlayShown = false;
+            const step = (now) => {
+                if (isPlaying) return; // 演出中にリスタートされた
+                const dt = Math.min(100, now - lastFrame);
+                lastFrame = now;
+                if (row >= 0 && now - lastStep >= 30) {
+                    lastStep = now;
+                    for (let x = 0; x < COLS; x++) {
+                        const cell = board[row][x];
+                        if (cell) {
+                            for (let i = 0; i < 3; i++) {
+                                particles.push({
+                                    x: (x + 0.5) * blockSize,
+                                    y: (row + 0.5) * blockSize,
+                                    vx: (Math.random() - 0.5) * 5,
+                                    vy: -Math.random() * 4,
+                                    size: 2 + Math.random() * 3,
+                                    color: cell.color,
+                                    alpha: 1,
+                                    decay: 0.03 + Math.random() * 0.02,
+                                    isSpark: false
+                                });
+                            }
+                            board[row][x] = { type: cell.type, color: '#334155', shadow: 'rgba(0, 0, 0, 0)' };
+                        }
+                    }
+                    row--;
+                }
+                draw();
+                updateAndDrawEffects(dt);
+                if (row < 0 && !overlayShown) {
+                    overlayShown = true;
+                    showGameOverOverlay();
+                }
+                if (row >= 0 || particles.length > 0 || screenShake.duration > 0) {
+                    gameOverAnimId = requestAnimationFrame(step);
+                } else {
+                    gameOverAnimId = null;
+                }
+            };
+            gameOverAnimId = requestAnimationFrame(step);
+        }
+
+        function showGameOverOverlay() {
+            overlayTitle.textContent = 'GAME OVER';
+            overlaySubtitle.textContent = 'お疲れ様でした！';
+            finalScoreEl.textContent = score.toLocaleString();
+            finalScoreBox.classList.remove('hidden');
+            startBtn.textContent = 'PLAY AGAIN';
+            overlay.classList.remove('hidden');
+            if (animationId) cancelAnimationFrame(animationId);
+        }
+
+        /**
+         * メインゲームループ
+         */
+        function update(time = 0) {
+            if (!isPlaying || isPaused || isGameOver) return;
+
+            const deltaTime = Math.max(0, Math.min(time - lastTime, 100)); // タブ切り替え時の急激な時間飛びを防止
+            lastTime = time;
+
+            // ヒットストップ（テトリスやコンボ時の気持ちいい一瞬のタメ）
+            if (hitStopFrames > 0) {
+                hitStopFrames--;
+                draw();
+                updateAndDrawEffects(deltaTime);
+                animationId = requestAnimationFrame(update);
+                return;
+            }
+
+            // スムーズなキーボード連続入力処理（DAS / ARR）
+            if (activeHorizontalDir !== 0) {
+                dasTimer += deltaTime;
+                if (dasTimer >= DAS_DELAY) {
+                    arrTimer += deltaTime;
+                    while (arrTimer >= ARR_RATE) {
+                        movePiece(activeHorizontalDir);
+                        arrTimer -= ARR_RATE;
+                    }
+                }
+            }
+
+            // スムーズなソフトドロップ連続入力
+            if (keyState.down) {
+                softDropTimer += deltaTime;
+                while (softDropTimer >= SDF_RATE) {
+                    if (!isPieceGrounded()) {
+                        dropPiece(true);
+                    }
+                    softDropTimer -= SDF_RATE;
+                }
+            }
+
+            // 接地判定とロックダウン（遊び時間）の処理
+            if (currentPiece && isPieceGrounded()) {
+                visualOffsetY = 0;
+                lockTimer += deltaTime;
+                if (lockTimer >= LOCK_DELAY) {
+                    lockCurrentPiece();
+                }
+            } else {
+                lockTimer = 0;
+                dropCounter += deltaTime;
+                if (dropCounter > dropInterval) {
+                    dropPiece(false);
+                }
+            }
+
+            // 落下アニメーションの視覚オフセットを60fpsで滑らかに減衰＆進行させる
+            if (currentPiece) {
+                if (visualOffsetY < 0) {
+                    visualOffsetY = Math.min(0, visualOffsetY + (deltaTime / 65));
+                } else {
+                    // 次のマスへ向かう微小な先行滑らか移動
+                    const progress = Math.min(0.85, dropCounter / dropInterval);
+                    visualOffsetY = progress * 0.25;
+                }
+            }
+
+            draw();
+            updateAndDrawEffects(deltaTime);
+            animationId = requestAnimationFrame(update);
+        }
+
+        /**
+         * イベントリスナー（キーボード - DAS/ARR高速レスポンス対応）
+         */
+        document.addEventListener('keydown', event => {
+            if (!isPlaying || isPaused || isGameOver) {
+                if (event.key === 'p' || event.key === 'P' || event.key === 'Escape') {
+                    togglePause();
+                }
+                return;
+            }
+
+            // OS標準のキーリピート遅延を無視し、自前のDAS/ARRで最高速レスポンスを実現
+            if (event.repeat) {
+                if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'a', 'A', 'd', 'D', 's', 'S', ' '].includes(event.key)) {
+                    event.preventDefault();
+                }
+                return;
+            }
+
+            switch (event.key) {
+                case 'ArrowLeft':
+                case 'a':
+                case 'A':
+                    event.preventDefault();
+                    keyState.left = true;
+                    activeHorizontalDir = -1;
+                    dasTimer = 0;
+                    arrTimer = 0;
+                    movePiece(-1);
+                    break;
+                case 'ArrowRight':
+                case 'd':
+                case 'D':
+                    event.preventDefault();
+                    keyState.right = true;
+                    activeHorizontalDir = 1;
+                    dasTimer = 0;
+                    arrTimer = 0;
+                    movePiece(1);
+                    break;
+                case 'ArrowDown':
+                case 's':
+                case 'S':
+                    event.preventDefault();
+                    keyState.down = true;
+                    softDropTimer = 0;
+                    dropPiece(true);
+                    break;
+                case 'ArrowUp':
+                case 'x':
+                case 'X':
+                case 'w':
+                case 'W':
+                    event.preventDefault();
+                    rotatePiece(1);
+                    break;
+                case 'z':
+                case 'Z':
+                case 'Control':
+                    event.preventDefault();
+                    rotatePiece(-1);
+                    break;
+                case ' ':
+                    event.preventDefault();
+                    hardDrop();
+                    break;
+                case 'c':
+                case 'C':
+                case 'Shift':
+                    event.preventDefault();
+                    holdPiece();
+                    break;
+                case 'p':
+                case 'P':
+                case 'Escape':
+                    event.preventDefault();
+                    togglePause();
+                    break;
+            }
+        });
+
+        document.addEventListener('keyup', event => {
+            switch (event.key) {
+                case 'ArrowLeft':
+                case 'a':
+                case 'A':
+                    keyState.left = false;
+                    if (keyState.right) {
+                        activeHorizontalDir = 1;
+                        dasTimer = 0;
+                        arrTimer = 0;
+                    } else {
+                        activeHorizontalDir = 0;
+                    }
+                    break;
+                case 'ArrowRight':
+                case 'd':
+                case 'D':
+                    keyState.right = false;
+                    if (keyState.left) {
+                        activeHorizontalDir = -1;
+                        dasTimer = 0;
+                        arrTimer = 0;
+                    } else {
+                        activeHorizontalDir = 0;
+                    }
+                    break;
+                case 'ArrowDown':
+                case 's':
+                case 'S':
+                    keyState.down = false;
+                    softDropTimer = 0;
+                    break;
+            }
+        });
+
+        // ウィンドウのフォーカスが外れた際にキー押しっぱなし状態をリセット
+        window.addEventListener('blur', () => {
+            keyState.left = false;
+            keyState.right = false;
+            keyState.down = false;
+            activeHorizontalDir = 0;
+        });
+
+        /**
+         * イベントリスナー（ボタン・タッチ操作）
+         */
+        startBtn.addEventListener('click', () => {
+            if (isPaused) {
+                togglePause();
+            } else {
+                startGame();
+            }
+        });
+
+        pauseBtn.addEventListener('click', togglePause);
+
+        soundBtn.addEventListener('click', () => {
+            sound.init();
+            const isOn = sound.toggle();
+            soundIcon.textContent = isOn ? '🔊' : '🔇';
+        });
+
+        bgmBtn.addEventListener('click', () => {
+            sound.init();
+            const isOn = sound.toggleBgm();
+            bgmIcon.textContent = isOn ? '🎵' : '🔕';
+            bgmBtn.style.opacity = isOn ? '1' : '0.5';
+        });
+
+        // モバイルボタン（長押しリピート対応のヘルパー）
+        function bindTouchControl(btnId, action, allowRepeat = false) {
+            const btn = document.getElementById(btnId);
+            let repeatTimer = null;
+            let repeatInterval = null;
+
+            const trigger = (e) => {
+                e.preventDefault();
+                if (!isPlaying || isPaused || isGameOver) return false;
+                action();
+                draw();
+                return true;
+            };
+
+            const startRepeat = (e) => {
+                if (!trigger(e)) return;
+                if (!allowRepeat) return;
+                clearTimeout(repeatTimer);
+                clearInterval(repeatInterval);
+                repeatTimer = setTimeout(() => {
+                    repeatInterval = setInterval(() => {
+                        if (!isPlaying || isPaused || isGameOver) return stopRepeat();
+                        action();
+                        draw();
+                    }, 70);
+                }, 200);
+            };
+
+            const stopRepeat = () => {
+                clearTimeout(repeatTimer);
+                clearInterval(repeatInterval);
+            };
+
+            btn.addEventListener('touchstart', startRepeat, { passive: false });
+            btn.addEventListener('touchend', (e) => { e.preventDefault(); stopRepeat(); }, { passive: false });
+            btn.addEventListener('touchcancel', stopRepeat);
+            btn.addEventListener('mousedown', startRepeat);
+            btn.addEventListener('mouseup', stopRepeat);
+            btn.addEventListener('mouseleave', stopRepeat);
+        }
+
+        bindTouchControl('btn-left', () => movePiece(-1), true);
+        bindTouchControl('btn-right', () => movePiece(1), true);
+        bindTouchControl('btn-down', () => dropPiece(true), true);
+        bindTouchControl('btn-rotate', () => rotatePiece(1), false);
+        bindTouchControl('btn-rotate-left', () => rotatePiece(-1), false);
+        bindTouchControl('btn-hold', () => holdPiece(), false);
+        bindTouchControl('btn-drop', () => hardDrop(), false);
+
+        /**
+         * 盤面上のジェスチャー操作（iPad / スマホ）
+         *  タップ: 右回転 / 2本指タップ: 左回転
+         *  左右ドラッグ: 1マスずつ移動 / 下ドラッグ: ソフトドロップ
+         *  下フリック: ハードドロップ / 上フリック: ホールド
+         */
+        (function setupBoardGestures() {
+            // 画面全体をジェスチャー領域にする（ボタン上の操作は除外）
+            const gestureArea = document;
+            const isUiTarget = (el) => el && el.closest && el.closest('button, a, input, select, textarea');
+            const TAP_MAX_MOVE = 12;      // px
+            const TAP_MAX_TIME = 250;     // ms
+            const FLICK_MIN_SPEED = 0.9;  // px/ms
+            const FLICK_MIN_DIST = 50;    // px
+            const AXIS_LOCK_DIST = 10;    // px
+
+            const pointers = new Map();
+            let g = null;               // 現在の主ジェスチャー
+            let multiTapCandidate = false;
+
+            const canControl = () => isPlaying && !isPaused && !isGameOver;
+
+            gestureArea.addEventListener('pointerdown', (e) => {
+                if (e.pointerType === 'mouse') return;
+                if (isUiTarget(e.target)) return;
+                e.preventDefault();
+                pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now() });
+
+                if (pointers.size === 1) {
+                    multiTapCandidate = false;
+                    g = {
+                        id: e.pointerId,
+                        startX: e.clientX, startY: e.clientY,
+                        anchorX: e.clientX, anchorY: e.clientY,
+                        startT: performance.now(),
+                        axis: null, moved: false, cancelled: false,
+                        samples: [{ y: e.clientY, x: e.clientX, t: performance.now() }]
+                    };
+                } else if (pointers.size === 2 && g && !g.moved) {
+                    // 2本指タップ候補：主ジェスチャーを無効化
+                    multiTapCandidate = true;
+                    g.cancelled = true;
+                }
+            }, { passive: false });
+
+            gestureArea.addEventListener('pointermove', (e) => {
+                if (!g || e.pointerId !== g.id || g.cancelled) return;
+                e.preventDefault();
+                const now = performance.now();
+                g.samples.push({ x: e.clientX, y: e.clientY, t: now });
+                while (g.samples.length > 2 && now - g.samples[0].t > 100) g.samples.shift();
+
+                const totalDx = e.clientX - g.startX;
+                const totalDy = e.clientY - g.startY;
+                if (!g.axis) {
+                    if (Math.abs(totalDx) < AXIS_LOCK_DIST && Math.abs(totalDy) < AXIS_LOCK_DIST) return;
+                    g.axis = Math.abs(totalDx) > Math.abs(totalDy) ? 'x' : 'y';
+                }
+                if (!canControl()) return;
+
+                const step = Math.max(14, blockSize * 0.85);
+                let changed = false;
+                if (g.axis === 'x') {
+                    while (e.clientX - g.anchorX >= step) { movePiece(1); g.anchorX += step; changed = true; }
+                    while (g.anchorX - e.clientX >= step) { movePiece(-1); g.anchorX -= step; changed = true; }
+                } else {
+                    // 速いフリック中はソフトドロップせず、離した時にハードドロップ判定
+                    const recent = g.samples[0];
+                    const vy = (e.clientY - recent.y) / Math.max(1, now - recent.t);
+                    if (vy < FLICK_MIN_SPEED) {
+                        while (e.clientY - g.anchorY >= step) { dropPiece(true); g.anchorY += step; changed = true; }
+                    } else {
+                        g.anchorY = Math.max(g.anchorY, e.clientY - step + 1);
+                    }
+                    if (e.clientY < g.anchorY) g.anchorY = e.clientY;
+                }
+                if (changed) { g.moved = true; draw(); }
+            }, { passive: false });
+
+            const endPointer = (e) => {
+                const p = pointers.get(e.pointerId);
+                pointers.delete(e.pointerId);
+                if (!p) return;
+                e.preventDefault();
+
+                if (multiTapCandidate) {
+                    if (pointers.size === 0) {
+                        multiTapCandidate = false;
+                        if (canControl()) { rotatePiece(-1); draw(); }
+                    }
+                    g = null;
+                    return;
+                }
+                if (!g || e.pointerId !== g.id) return;
+                const cur = g; g = null;
+                if (cur.cancelled || e.type === 'pointercancel' || !canControl()) return;
+
+                const now = performance.now();
+                const dx = e.clientX - cur.startX;
+                const dy = e.clientY - cur.startY;
+                const dt = now - cur.startT;
+                const recent = cur.samples[0];
+                const vy = (e.clientY - recent.y) / Math.max(1, now - recent.t);
+
+                if (!cur.moved && Math.abs(dx) < TAP_MAX_MOVE && Math.abs(dy) < TAP_MAX_MOVE && dt < TAP_MAX_TIME) {
+                    rotatePiece(1);
+                } else if (cur.axis === 'y' && dy > FLICK_MIN_DIST && vy > FLICK_MIN_SPEED) {
+                    hardDrop();
+                } else if (cur.axis === 'y' && dy < -FLICK_MIN_DIST && vy < -FLICK_MIN_SPEED) {
+                    holdPiece();
+                } else {
+                    return;
+                }
+                draw();
+            };
+            gestureArea.addEventListener('pointerup', endPointer, { passive: false });
+            gestureArea.addEventListener('pointercancel', endPointer, { passive: false });
+
+            // iOS Safariのピンチズーム・ダブルタップズーム・長押しメニューを抑止
+            document.addEventListener('gesturestart', (e) => e.preventDefault());
+            document.addEventListener('gesturechange', (e) => e.preventDefault());
+            document.addEventListener('contextmenu', (e) => e.preventDefault());
+            // スクロール・バウンス（ラバーバンド）・プルリフレッシュを完全に抑止
+            document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+            // ボタン以外のタッチ開始で既定動作（ダブルタップズーム・テキスト選択など）を抑止
+            document.addEventListener('touchstart', (e) => {
+                if (!isUiTarget(e.target)) e.preventDefault();
+            }, { passive: false });
+        })();
+
+        // アプリ切替・画面ロック時は自動ポーズ
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && isPlaying && !isPaused && !isGameOver) togglePause();
+        });
+
+        // 画面回転時にサイズ再計算
+        window.addEventListener('orientationchange', () => setTimeout(() => { resizeCanvas(); resizeBg(); }, 250));
+
+        // 初期描画
+        window.addEventListener('resize', resizeBg);
+        window.onload = () => {
+            resizeCanvas();
+            resizeBg();
+            bgLast = performance.now();
+            requestAnimationFrame(drawBackground);
+        };
+    </script>
+</body>
+</html>
